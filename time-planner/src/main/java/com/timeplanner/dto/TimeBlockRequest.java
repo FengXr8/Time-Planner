@@ -25,4 +25,7 @@ public class TimeBlockRequest {
     private LocalDateTime endTime;
 
     private String note;
+
+    /** 打卡补记来源的每日任务 ID；为 null 表示普通手工记录 */
+    private Long taskId;
 }

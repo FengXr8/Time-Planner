@@ -37,6 +37,9 @@ public class TimeBlockService {
     /** 单次录入最大跨度（天），防误操作 */
     private static final int MAX_SPAN_DAYS = 7;
 
+    /** 打卡补记来源标记前缀，source 形如 task:29 */
+    private static final String TASK_SOURCE_PREFIX = "task:";
+
     private final TimeBlockMapper timeBlockMapper;
     private final CategoryMapper categoryMapper;
 
@@ -49,6 +52,7 @@ public class TimeBlockService {
     @Transactional(rollbackFor = Exception.class)
     public List<TimeBlockVO> create(Long userId, TimeBlockRequest req) {
         validate(req);
+        checkRecordNotFuture(req);
         Category category = getOwnedCategory(userId, req.getCategoryId());
 
         LocalDateTime start = req.getStartTime();
@@ -71,7 +75,7 @@ public class TimeBlockService {
                 block.setEndTime(segEnd);
                 block.setDurationMinutes(minutes);
                 block.setNote(req.getNote());
-                block.setSource("manual");
+                block.setSource(req.getTaskId() == null ? "manual" : TASK_SOURCE_PREFIX + req.getTaskId());
                 timeBlockMapper.insert(block);
                 created.add(block);
             }
@@ -86,6 +90,7 @@ public class TimeBlockService {
     public TimeBlockVO update(Long userId, Long id, TimeBlockRequest req) {
         TimeBlock block = getOwned(userId, id);
         validate(req);
+        checkRecordNotFuture(req);
 
         LocalDate startDate = req.getStartTime().toLocalDate();
         if (!startDate.equals(req.getEndTime().toLocalDate())) {
@@ -102,6 +107,10 @@ public class TimeBlockService {
         block.setEndTime(req.getEndTime());
         block.setDurationMinutes(minutes);
         block.setNote(req.getNote());
+        // 只带任务 ID 时更新关联；普通编辑不动来源，避免打断已有的补记关联
+        if (req.getTaskId() != null) {
+            block.setSource(TASK_SOURCE_PREFIX + req.getTaskId());
+        }
         timeBlockMapper.updateById(block);
         return toVO(block, category);
     }
@@ -166,6 +175,13 @@ public class TimeBlockService {
         }
         if (Duration.between(req.getStartTime(), req.getEndTime()).toMinutes() < 1) {
             throw new BizException(1001, "时长至少 1 分钟");
+        }
+    }
+
+    /** 补记（带任务 ID）不得晚于当前时刻，防止绕过前端写入未来时间 */
+    private void checkRecordNotFuture(TimeBlockRequest req) {
+        if (req.getTaskId() != null && req.getEndTime().isAfter(LocalDateTime.now())) {
+            throw new BizException(1001, "补记时间不能晚于当前时间");
         }
     }
 
