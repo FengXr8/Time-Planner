@@ -14,6 +14,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -106,17 +107,21 @@ public class AdminAccountService {
         }
     }
 
-    /** 角色代码归一化：去空去重、校验存在性、空值默认普通用户 */
+    /** 角色代码归一化：去空去重、校验存在性、空值默认普通用户；管理员自动附带普通用户 */
     private List<String> normalizeRoles(List<String> roleCodes) {
         if (roleCodes == null || roleCodes.isEmpty()) {
             return List.of(RbacService.ROLE_USER);
         }
-        List<String> codes = roleCodes.stream()
+        List<String> codes = new ArrayList<>(roleCodes.stream()
                 .filter(code -> code != null && !code.isBlank())
                 .distinct()
-                .toList();
+                .toList());
         if (codes.isEmpty()) {
             return List.of(RbacService.ROLE_USER);
+        }
+        // 管理员同时具备普通用户角色：后续给 ROLE_USER 绑定基础功能权限时不会落下管理员
+        if (codes.contains(RbacService.ROLE_ADMIN) && !codes.contains(RbacService.ROLE_USER)) {
+            codes.add(RbacService.ROLE_USER);
         }
         Long count = roleMapper.selectCount(new QueryWrapper<Role>().in("code", codes));
         if (count == null || count.intValue() != codes.size()) {
