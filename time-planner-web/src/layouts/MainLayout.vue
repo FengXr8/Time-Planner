@@ -14,7 +14,7 @@
           <el-icon><Clock /></el-icon>
           <span>时间记录</span>
         </el-menu-item>
-        <el-menu-item index="/daily-task">
+        <el-menu-item v-if="store.hasPermission('task:view')" index="/daily-task">
           <el-icon><List /></el-icon>
           <span>每日清单</span>
         </el-menu-item>

@@ -26,7 +26,7 @@ const routes = [
         path: 'daily-task',
         name: 'daily-task',
         component: () => import('../views/DailyTaskView.vue'),
-        meta: { title: '每日清单', icon: 'List' }
+        meta: { title: '每日清单', icon: 'List', permission: 'task:view' }
       },
       {
         path: 'study-plan',
