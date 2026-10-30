@@ -33,7 +33,7 @@
           <span class="axis-tip">点击空白处快速录入，点击色块编辑</span>
         </div>
       </template>
-      <TimeAxis :date="date" :blocks="list" @pick-slot="onPickSlot" @edit-block="openEdit" />
+      <RingAxis :date="date" :blocks="list" @pick-slot="onPickSlot" @edit-block="openEdit" />
     </el-card>
 
     <!-- 当日列表 -->
@@ -136,7 +136,7 @@ import {
   deleteTimeBlock
 } from '../api/timeBlock'
 import { listCategories, createCategory, updateCategory, deleteCategory } from '../api/category'
-import TimeAxis from '../components/TimeAxis.vue'
+import RingAxis from '../components/RingAxis.vue'
 
 const pad = n => String(n).padStart(2, '0')
 const todayStr = () => {
