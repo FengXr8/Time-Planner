@@ -22,11 +22,13 @@ INSERT IGNORE INTO `role_permission` (`role_id`, `permission_id`)
 SELECT r.`id`, p.`id` FROM `role` r JOIN `permission` p
 WHERE r.`code` = 'ROLE_USER'
   AND p.`code` IN ('timeblock:view', 'timeblock:edit', 'task:view', 'task:edit',
-                   'plan:create', 'plan:view', 'plan:edit', 'stats:view', 'category:view');
+                   'plan:create', 'plan:view', 'plan:edit', 'stats:view',
+                   'category:view', 'category:edit');
 
 -- 管理员：同步拥有新增的基础权限（原有全量授权语句不会自动覆盖后续新增权限码）
 INSERT IGNORE INTO `role_permission` (`role_id`, `permission_id`)
 SELECT r.`id`, p.`id` FROM `role` r JOIN `permission` p
 WHERE r.`code` = 'ROLE_ADMIN'
   AND p.`code` IN ('timeblock:view', 'timeblock:edit', 'task:view', 'task:edit',
-                   'plan:create', 'plan:view', 'plan:edit', 'stats:view', 'category:view');
+                   'plan:create', 'plan:view', 'plan:edit', 'stats:view',
+                   'category:view', 'category:edit');
