@@ -1,4 +1,4 @@
-﻿# time-planner 一键启动脚本（PowerShell）
+# time-planner 一键启动脚本（PowerShell）
 # 背景：本机 JAVA_HOME 指向已失效的目录（D:\Course\Java\Java17 不存在），
 #       PATH 里的 java.exe 又指向已卸载的旧 Eclipse JVM，直接跑 java/mvn 都会失败。
 #      这里显式指定一个可用的 JDK 17，不动系统环境变量。
@@ -52,6 +52,12 @@ if (-not (Get-NetTCPConnection -LocalPort $dbPort -State Listen -ErrorAction Sil
     exit 1
 }
 Write-Host "MySQL($dbPort) 已就绪" -ForegroundColor Green
+
+# 3.5) LLM 密钥检查：未注入 DEEPSEEK_API_KEY 时学习计划自动以 RULE 规则模式生成（离线闭环不受影响）
+#      注入方式：系统环境变量，或在本窗口执行 $env:DEEPSEEK_API_KEY="sk-..." 后再运行本脚本
+if (-not $env:DEEPSEEK_API_KEY) {
+    Write-Host "[提示] 未检测到 DEEPSEEK_API_KEY，学习计划将使用 RULE 规则模式" -ForegroundColor Yellow
+}
 
 # 4) 打包
 if (-not $SkipBuild) {

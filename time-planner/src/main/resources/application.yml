@@ -7,6 +7,26 @@ spring:
     url: jdbc:mysql://localhost:3307/time_planner?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: root
+  ai:
+    openai:
+      base-url: https://api.deepseek.com        # DeepSeek 的 OpenAI 兼容端点
+      api-key: ${DEEPSEEK_API_KEY:placeholder-not-configured}   # 环境变量注入，禁止入库入 git；占位符仅通过启动期非空校验，RULE 模式不会发请求
+      chat:
+        options:
+          model: deepseek-v4-flash               # 暂用 V4-Flash，后续切 V4-Pro（若调用报模型不存在，以控制台实际模型 ID 为准）
+          temperature: 0.3                       # 计划生成要稳定不要发散
+      # 只用 chat，关闭其余模型装配：减少启动校验面，避免误用
+      image:
+        enabled: false
+      embedding:
+        enabled: false
+      moderation:
+        enabled: false
+      audio:
+        speech:
+          enabled: false
+        transcription:
+          enabled: false
 
 mybatis-plus:
   configuration:
@@ -23,6 +43,11 @@ timeplanner:
     # 生产环境必须换成环境变量注入；此处 32 字节以上随机串即可
     secret: time-planner-dev-secret-key-please-change-in-prod-2026
     expire-hours: 2
+  plan:
+    generator: rule              # llm | rule —— 降级总开关（对应"关闭AI功能"NFR），默认 rule 保证离线闭环
+    daily-cap-minutes: 300       # 单日学习负荷硬顶（分钟）
+    async-timeout-seconds: 60    # 生成超时
+    parse-retry: 2               # LLM 输出解析失败重试次数
 
 server:
   port: 8080
