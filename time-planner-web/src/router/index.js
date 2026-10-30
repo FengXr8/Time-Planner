@@ -32,7 +32,7 @@ const routes = [
         path: 'study-plan',
         name: 'study-plan',
         component: () => import('../views/StudyPlanView.vue'),
-        meta: { title: '学习计划', icon: 'Notebook' }
+        meta: { title: '学习计划', icon: 'Notebook', permission: 'plan:view' }
       },
       {
         path: 'stats',
