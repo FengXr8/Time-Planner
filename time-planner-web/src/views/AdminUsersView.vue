@@ -68,6 +68,9 @@
           <el-select v-model="editForm.roleCodes" multiple placeholder="请选择角色" style="width: 100%">
             <el-option v-for="r in roleOptions" :key="r.code" :label="r.name" :value="r.code" />
           </el-select>
+          <div style="font-size: 12px; color: #909399; line-height: 1.6; margin-top: 4px">
+            勾选「系统管理员」会自动包含「普通用户」，避免后续普通功能权限升级时缺失
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
