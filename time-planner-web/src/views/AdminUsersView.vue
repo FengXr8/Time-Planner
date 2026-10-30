@@ -64,12 +64,14 @@
         <el-form-item label="昵称" prop="nickname">
           <el-input v-model="editForm.nickname" placeholder="选填，默认与用户名相同" />
         </el-form-item>
-        <el-form-item label="角色" prop="roleCode">
-          <el-radio-group v-model="editForm.roleCode">
-            <el-radio v-for="r in roleOptions" :key="r.code" :value="r.code">{{ r.name }}</el-radio>
+        <el-form-item label="角色" prop="roleType">
+          <el-radio-group v-model="editForm.roleType">
+            <el-radio value="USER">仅普通用户</el-radio>
+            <el-radio value="ADMIN">仅管理员</el-radio>
+            <el-radio value="BOTH">管理员 + 普通用户</el-radio>
           </el-radio-group>
           <div style="font-size: 12px; color: #909399; line-height: 1.6; margin-top: 4px">
-            选择「系统管理员」会自动包含「普通用户」角色
+            「仅管理员」不会自动包含普通用户角色
           </div>
         </el-form-item>
       </el-form>
@@ -102,7 +104,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { me } from '../api/auth'
 import { useUserStore } from '../stores/user'
-import { createAccount, listRoles, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
+import { createAccount, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
 
 const store = useUserStore()
 const canEdit = computed(() => store.hasPermission('user:edit'))
@@ -110,13 +112,12 @@ const canEdit = computed(() => store.hasPermission('user:edit'))
 const list = ref([])
 const loading = ref(false)
 const forbidden = ref(false)
-const roleOptions = ref([])
 
 const editVisible = ref(false)
 const editing = ref(false)
 const saving = ref(false)
 const editFormRef = ref()
-const editForm = reactive({ id: null, username: '', password: '', nickname: '', roleCode: 'ROLE_USER' })
+const editForm = reactive({ id: null, username: '', password: '', nickname: '', roleType: 'USER' })
 const editRules = {
   username: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -126,7 +127,7 @@ const editRules = {
     { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 6, max: 50, message: '密码至少 6 位', trigger: 'blur' }
   ],
-  roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }]
+  roleType: [{ required: true, message: '请选择角色', trigger: 'change' }]
 }
 
 const resetVisible = ref(false)
@@ -165,34 +166,30 @@ async function load() {
   }
 }
 
-async function loadRoles() {
-  try {
-    const data = await listRoles()
-    roleOptions.value = data.map(r => ({ code: r.code, name: r.name }))
-  } catch {
-    roleOptions.value = [
-      { code: 'ROLE_USER', name: '普通用户' },
-      { code: 'ROLE_ADMIN', name: '系统管理员' }
-    ]
-  }
-}
-
 function openCreate() {
   editing.value = false
-  Object.assign(editForm, { id: null, username: '', password: '', nickname: '', roleCode: 'ROLE_USER' })
+  Object.assign(editForm, { id: null, username: '', password: '', nickname: '', roleType: 'USER' })
   editVisible.value = true
   nextTick(() => editFormRef.value?.clearValidate())
+}
+
+function roleCodesOf(roleType) {
+  if (roleType === 'ADMIN') return ['ROLE_ADMIN']
+  if (roleType === 'BOTH') return ['ROLE_ADMIN', 'ROLE_USER']
+  return ['ROLE_USER']
 }
 
 function openEdit(row) {
   editing.value = true
   const rowRoles = row.roles || []
+  const hasAdmin = rowRoles.includes('ROLE_ADMIN')
+  const hasUser = rowRoles.includes('ROLE_USER')
   Object.assign(editForm, {
     id: row.id,
     username: row.username,
     password: '',
     nickname: row.nickname || '',
-    roleCode: rowRoles.includes('ROLE_ADMIN') ? 'ROLE_ADMIN' : 'ROLE_USER'
+    roleType: hasAdmin && hasUser ? 'BOTH' : hasAdmin ? 'ADMIN' : 'USER'
   })
   editVisible.value = true
   nextTick(() => editFormRef.value?.clearValidate())
@@ -204,14 +201,14 @@ async function submitEdit() {
     saving.value = true
     try {
       if (editing.value) {
-        await updateAccount(editForm.id, { nickname: editForm.nickname, roleCodes: [editForm.roleCode] })
+        await updateAccount(editForm.id, { nickname: editForm.nickname, roleCodes: roleCodesOf(editForm.roleType) })
         ElMessage.success('账号已保存')
       } else {
         await createAccount({
           username: editForm.username,
           password: editForm.password,
           nickname: editForm.nickname,
-          roleCodes: [editForm.roleCode]
+          roleCodes: roleCodesOf(editForm.roleType)
         })
         ElMessage.success('账号已创建')
       }
@@ -254,6 +251,6 @@ onMounted(async () => {
   } catch {
     // 认证失效由 request 拦截器处理
   }
-  await Promise.all([load(), loadRoles()])
+  await load()
 })
 </script>
