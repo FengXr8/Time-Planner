@@ -1,0 +1,59 @@
+package com.timeplanner.plan.controller;
+
+import com.timeplanner.annotation.RequirePermission;
+import com.timeplanner.common.Result;
+import com.timeplanner.plan.dto.PlanCreateRequest;
+import com.timeplanner.plan.dto.PlanDetailVO;
+import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
+import com.timeplanner.plan.dto.PlanVO;
+import com.timeplanner.plan.service.StudyPlanService;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * 学习计划接口（模块 D / FR-D1~D3）
+ * 权限：创建 plan:create，查询 plan:view，编辑 plan:edit
+ */
+@RestController
+@RequestMapping("/api/plans")
+public class StudyPlanController {
+
+    private final StudyPlanService studyPlanService;
+
+    public StudyPlanController(StudyPlanService studyPlanService) {
+        this.studyPlanService = studyPlanService;
+    }
+
+    /** 创建计划：落 GENERATING 并触发异步生成，前端轮询详情直至 DRAFT/FAILED */
+    @PostMapping
+    @RequirePermission("plan:create")
+    public Result<PlanDetailVO> create(@RequestAttribute("currentUserId") Long userId,
+                                       @Valid @RequestBody PlanCreateRequest req) {
+        return Result.ok(studyPlanService.create(userId, req));
+    }
+
+    @GetMapping
+    @RequirePermission("plan:view")
+    public Result<List<PlanVO>> list(@RequestAttribute("currentUserId") Long userId) {
+        return Result.ok(studyPlanService.list(userId));
+    }
+
+    /** 详情（前端 2s 轮询复用本接口） */
+    @GetMapping("/{id}")
+    @RequirePermission("plan:view")
+    public Result<PlanDetailVO> detail(@RequestAttribute("currentUserId") Long userId,
+                                       @PathVariable Long id) {
+        return Result.ok(studyPlanService.detail(userId, id));
+    }
+
+    /** DRAFT 全量替换编辑 */
+    @PutMapping("/{id}")
+    @RequirePermission("plan:edit")
+    public Result<PlanDetailVO> updateTree(@RequestAttribute("currentUserId") Long userId,
+                                           @PathVariable Long id,
+                                           @Valid @RequestBody PlanTreeUpdateRequest req) {
+        return Result.ok(studyPlanService.updateTree(userId, id, req));
+    }
+}

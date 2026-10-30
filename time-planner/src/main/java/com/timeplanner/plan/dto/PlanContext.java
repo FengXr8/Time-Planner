@@ -1,0 +1,66 @@
+package com.timeplanner.plan.dto;
+
+import com.timeplanner.plan.entity.StudyPlan;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 计划生成上下文（脱敏：toMap() 与提示词文本不含 userId/planId/username/nickname —— V9 红线）
+ * userId/planId 仅供 llm_call_log 关联留痕，绝不进入提示词
+ * budgetMinutes = weeklyHours × 剩余周数 × 60 × 0.9（留 10% 缓冲），服务端计算注入，不信任模型做算术
+ */
+public record PlanContext(
+        String scene,               // EXAM / SKILL（对应 prompt_template.scene）
+        String goalTitle,
+        String goalType,            // EXAM / SKILL
+        LocalDate deadline,
+        long daysLeft,
+        BigDecimal weeklyHours,
+        int dailyMinutes,
+        String baseLevel,
+        List<String> subjects,
+        String referenceMaterial,
+        int budgetMinutes,
+        Long userId,                // 仅日志关联，不进提示词
+        Long planId                 // 仅日志关联，不进提示词
+) {
+
+    /** 由 study_plan 行构造（提示词渲染只取 toMap() 中的目标四元组与投入参数） */
+    public static PlanContext from(StudyPlan p) {
+        long daysLeft = ChronoUnit.DAYS.between(LocalDate.now(), p.getDeadline());
+        if (daysLeft < 1) {
+            daysLeft = 1;
+        }
+        long weeks = Math.max(1, daysLeft / 7);
+        int budget = (int) (p.getWeeklyHours().doubleValue() * weeks * 60 * 0.9);
+        int daily = (int) Math.round(p.getWeeklyHours().doubleValue() * 60 / 7);
+        String scene = StudyPlan.GOAL_TYPE_SKILL.equals(p.getGoalType())
+                ? StudyPlan.GOAL_TYPE_SKILL : StudyPlan.GOAL_TYPE_EXAM;
+        return new PlanContext(scene, p.getTitle(), p.getGoalType(), p.getDeadline(), daysLeft,
+                p.getWeeklyHours(), daily, p.getBaseLevel(),
+                p.getSubjects() == null ? List.of() : p.getSubjects(),
+                p.getReferenceMaterial() == null ? "" : p.getReferenceMaterial(),
+                budget, p.getUserId(), p.getId());
+    }
+
+    /** 占位符渲染表（键与 prompt_template 的 {占位符} 一一对应） */
+    public Map<String, Object> toMap() {
+        Map<String, Object> m = new HashMap<>();
+        m.put("goalTitle", goalTitle);
+        m.put("goalType", goalType);
+        m.put("deadline", deadline == null ? "" : deadline.toString());
+        m.put("daysLeft", daysLeft);
+        m.put("weeklyHours", weeklyHours);
+        m.put("dailyMinutes", dailyMinutes);
+        m.put("baseLevel", baseLevel);
+        m.put("subjects", String.join("、", subjects));
+        m.put("referenceMaterial", referenceMaterial);
+        m.put("budgetMinutes", budgetMinutes);
+        return m;
+    }
+}

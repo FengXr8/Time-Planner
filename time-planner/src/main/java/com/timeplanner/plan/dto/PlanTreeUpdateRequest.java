@@ -1,0 +1,60 @@
+package com.timeplanner.plan.dto;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+
+import java.util.List;
+
+/**
+ * DRAFT 状态全量替换编辑请求：防空树（≥1 阶段且每阶段 ≥1 任务，由 @NotEmpty 保证）
+ */
+public class PlanTreeUpdateRequest {
+
+    @NotEmpty(message = "计划至少包含 1 个阶段")
+    private List<@Valid Phase> phases;
+
+    public List<Phase> getPhases() { return phases; }
+    public void setPhases(List<Phase> phases) { this.phases = phases; }
+
+    public static class Phase {
+        @NotBlank(message = "阶段名不能为空")
+        @Size(max = 100)
+        private String name;
+        @Size(max = 500)
+        private String goal;
+        @NotEmpty(message = "每个阶段至少包含 1 个任务")
+        private List<@Valid Task> tasks;
+
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+        public String getGoal() { return goal; }
+        public void setGoal(String goal) { this.goal = goal; }
+        public List<Task> getTasks() { return tasks; }
+        public void setTasks(List<Task> tasks) { this.tasks = tasks; }
+    }
+
+    public static class Task {
+        @Size(max = 50)
+        private String subject;
+        @NotBlank(message = "任务标题不能为空")
+        @Size(max = 200)
+        private String title;
+        @NotNull(message = "预估时长不能为空")
+        @Min(value = 30, message = "单任务时长 30~180 分钟")
+        @Max(value = 180, message = "单任务时长 30~180 分钟")
+        private Integer estMinutes;
+        @NotNull(message = "优先级不能为空")
+        @Min(value = 1, message = "优先级取值 1~3")
+        @Max(value = 3, message = "优先级取值 1~3")
+        private Integer priority;
+
+        public String getSubject() { return subject; }
+        public void setSubject(String subject) { this.subject = subject; }
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+        public Integer getEstMinutes() { return estMinutes; }
+        public void setEstMinutes(Integer estMinutes) { this.estMinutes = estMinutes; }
+        public Integer getPriority() { return priority; }
+        public void setPriority(Integer priority) { this.priority = priority; }
+    }
+}

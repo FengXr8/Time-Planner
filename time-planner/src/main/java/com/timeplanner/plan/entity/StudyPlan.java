@@ -1,0 +1,86 @@
+package com.timeplanner.plan.entity;
+
+import com.baomidou.mybatisplus.annotation.*;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 学习计划主表（对应表 study_plan）
+ * 状态机：GENERATING → DRAFT →（模块 E：CONFIRMED/PAUSED/COMPLETED），异常 → FAILED
+ * generator 记录实际生成者（LLM/RULE），降级留痕用
+ */
+@Data
+@TableName(value = "study_plan", autoResultMap = true)
+public class StudyPlan {
+
+    public static final String GOAL_TYPE_EXAM = "EXAM";
+    public static final String GOAL_TYPE_SKILL = "SKILL";
+
+    public static final String BASE_ZERO = "ZERO";
+    public static final String BASE_BASIC = "BASIC";
+    public static final String BASE_INTERMEDIATE = "INTERMEDIATE";
+    public static final String BASE_ADVANCED = "ADVANCED";
+
+    public static final String STATUS_GENERATING = "GENERATING";
+    public static final String STATUS_DRAFT = "DRAFT";
+    public static final String STATUS_CONFIRMED = "CONFIRMED";
+    public static final String STATUS_PAUSED = "PAUSED";
+    public static final String STATUS_COMPLETED = "COMPLETED";
+    public static final String STATUS_FAILED = "FAILED";
+
+    public static final String GENERATOR_LLM = "LLM";
+    public static final String GENERATOR_RULE = "RULE";
+
+    @TableId(type = IdType.AUTO)
+    private Long id;
+
+    private Long userId;
+
+    /** 目标标题（如：2027考研英语一） */
+    private String title;
+
+    /** EXAM / SKILL */
+    private String goalType;
+
+    /** 关联时间分类表（学习类，统计聚合用） */
+    private Long categoryId;
+
+    /** 考试/截止日期 */
+    private LocalDate deadline;
+
+    /** 每周可投入小时数 */
+    private BigDecimal weeklyHours;
+
+    /** ZERO / BASIC / INTERMEDIATE / ADVANCED */
+    private String baseLevel;
+
+    /** 科目数组，JSON 列 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private List<String> subjects;
+
+    /** 参考资料/大纲要点 */
+    private String referenceMaterial;
+
+    /** 状态机 */
+    private String status;
+
+    /** 实际生成者：LLM / RULE */
+    private String generator;
+
+    /** 当前生效版本（重排确认后 +1） */
+    private Integer currentVersion;
+
+    @TableField(fill = FieldFill.INSERT)
+    private LocalDateTime createdAt;
+
+    @TableField(fill = FieldFill.INSERT_UPDATE)
+    private LocalDateTime updatedAt;
+
+    @TableLogic
+    private Integer deleted;
+}
