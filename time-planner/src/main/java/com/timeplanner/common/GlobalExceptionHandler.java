@@ -48,6 +48,12 @@ public class GlobalExceptionHandler {
         return Result.error(400, "请求体格式错误，请检查 JSON");
     }
 
+    /** 业务异常：直接返回业务码（如时间块重叠 1004、分类被引用 1005） */
+    @ExceptionHandler(BizException.class)
+    public Result<Void> handleBiz(BizException e) {
+        return Result.error(e.getCode(), e.getMessage());
+    }
+
     /** 兜底 */
     @ExceptionHandler(Exception.class)
     public Result<Void> handleOther(Exception e) {

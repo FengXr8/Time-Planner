@@ -58,7 +58,8 @@ INSERT IGNORE INTO `role` (`code`, `name`, `description`) VALUES
 -- ---------- 初始化权限 ----------
 INSERT IGNORE INTO `permission` (`code`, `name`, `description`) VALUES
     ('user:list',      '查看账号列表', '管理员可查看系统内已注册账号'),
-    ('category:edit',  '维护时间分类', '管理员可维护时间分类字典（模块 B 启用）'),
+    -- 分类为用户私有，普通用户同样持有写权限；管理员若做公共字典另立 category:dict:edit
+    ('category:edit',  '维护时间分类', '新增、修改、删除自己的时间分类（分类为用户私有）'),
     ('llm:config',     '配置大模型服务', '管理员可配置大模型服务参数与降级开关（模块 D 启用）');
 
 -- ---------- 管理员拥有全部权限 ----------

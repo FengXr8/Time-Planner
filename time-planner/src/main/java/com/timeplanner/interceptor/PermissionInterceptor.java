@@ -34,14 +34,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        RequirePermission annotation = handlerMethod.getMethodAnnotation(RequirePermission.class);
-        if (annotation == null) {
-            annotation = handlerMethod.getBeanType().getAnnotation(RequirePermission.class);
-        }
-        if (annotation == null) {
-            return true;
-        }
-
+        // 所有业务接口一律要求登录（认证接口 /api/auth/** 已在 WebConfig 排除）
         String token = resolveToken(request);
         if (token == null) {
             writeJson(response, 401, Result.error(401, "未登录或 token 缺失"));
@@ -56,13 +49,19 @@ public class PermissionInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        if (!rbacService.hasPermission(userId, annotation.value())) {
+        // 供 Controller 做数据归属校验：用户身份只认 JWT，不信任前端传入的 ID
+        request.setAttribute("currentUserId", userId);
+
+        // 标注了 @RequirePermission 的接口再校验权限
+        RequirePermission annotation = handlerMethod.getMethodAnnotation(RequirePermission.class);
+        if (annotation == null) {
+            annotation = handlerMethod.getBeanType().getAnnotation(RequirePermission.class);
+        }
+        if (annotation != null && !rbacService.hasPermission(userId, annotation.value())) {
             writeJson(response, 403, Result.error(403, "无访问权限，需要权限：" + annotation.value()));
             return false;
         }
 
-        // 供后续业务取当前登录用户（模块 B 起的数据归属校验会用到）
-        request.setAttribute("currentUserId", userId);
         return true;
     }
 
