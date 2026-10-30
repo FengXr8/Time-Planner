@@ -3,7 +3,7 @@
     <h3 class="page-title">首页</h3>
 
     <el-row :gutter="16">
-      <el-col :span="8">
+      <el-col :span="6">
         <el-card shadow="never">
           <template #header>后端服务状态</template>
           <el-tag :type="backendOk ? 'success' : 'danger'">{{ backendOk ? '在线' : '离线' }}</el-tag>
@@ -12,18 +12,25 @@
           </p>
         </el-card>
       </el-col>
-      <el-col :span="8">
+      <el-col :span="6">
         <el-card shadow="never">
           <template #header>当前用户</template>
           <div style="font-size: 18px; font-weight: 600">{{ store.nickname || '-' }}</div>
           <p style="margin: 12px 0 0; font-size: 13px; color: #909399">用户 ID：{{ store.userId || '-' }}</p>
         </el-card>
       </el-col>
-      <el-col :span="8">
+      <el-col :span="6">
         <el-card shadow="never">
           <template #header>今日</template>
           <div style="font-size: 18px; font-weight: 600">{{ today }}</div>
           <p style="margin: 12px 0 0; font-size: 13px; color: #909399">记录 → 规划 → 执行 → 调整</p>
+        </el-card>
+      </el-col>
+      <el-col :span="6">
+        <el-card shadow="never">
+          <template #header>今日记录</template>
+          <div style="font-size: 18px; font-weight: 600">{{ todayRecorded }}</div>
+          <p style="margin: 12px 0 0; font-size: 13px; color: #909399">未记录 {{ todayUnrecorded }}</p>
         </el-card>
       </el-col>
     </el-row>
@@ -49,11 +56,21 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ping } from '../api/auth'
+import { getSummary } from '../api/timeBlock'
 import { useUserStore } from '../stores/user'
 
 const store = useUserStore()
 const backendOk = ref(false)
 const backendMsg = ref('检测中...')
+const todayRecorded = ref('-')
+const todayUnrecorded = ref('-')
+
+const pad = n => String(n).padStart(2, '0')
+const todayIso = (() => {
+  const d = new Date()
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+})()
+const fmtMinutes = m => (m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m || 0} 分钟`)
 const today = new Date().toLocaleDateString('zh-CN', {
   year: 'numeric',
   month: 'long',
@@ -80,6 +97,15 @@ onMounted(async () => {
   } catch (e) {
     backendOk.value = false
     backendMsg.value = `无法连接后端：${e.message}。请在 time-planner 目录执行 .\\run.ps1`
+  }
+
+  try {
+    const s = await getSummary(todayIso)
+    todayRecorded.value = fmtMinutes(s.totalMinutes)
+    todayUnrecorded.value = fmtMinutes(s.unrecordedMinutes)
+  } catch {
+    todayRecorded.value = '暂无数据'
+    todayUnrecorded.value = '-'
   }
 })
 </script>

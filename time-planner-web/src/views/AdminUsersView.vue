@@ -64,14 +64,14 @@
         <el-form-item label="昵称" prop="nickname">
           <el-input v-model="editForm.nickname" placeholder="选填，默认与用户名相同" />
         </el-form-item>
-        <el-form-item label="角色" prop="roleType">
-          <el-radio-group v-model="editForm.roleType">
-            <el-radio value="USER">仅普通用户</el-radio>
-            <el-radio value="ADMIN">仅管理员</el-radio>
-            <el-radio value="BOTH">管理员 + 普通用户</el-radio>
-          </el-radio-group>
+        <el-form-item label="角色" prop="roleCodes">
+          <el-checkbox-group v-model="editForm.roleCodes">
+            <el-checkbox v-for="r in roleOptions" :key="r.code" :value="r.code">
+              {{ r.name }}
+            </el-checkbox>
+          </el-checkbox-group>
           <div style="font-size: 12px; color: #909399; line-height: 1.6; margin-top: 4px">
-            「仅管理员」不会自动包含普通用户角色
+            角色选项来自后端 role 表；「管理员」不会自动包含「普通用户」，两者需分别勾选
           </div>
         </el-form-item>
       </el-form>
@@ -104,7 +104,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { me } from '../api/auth'
 import { useUserStore } from '../stores/user'
-import { createAccount, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
+import { createAccount, listRoles, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
 
 const store = useUserStore()
 const canEdit = computed(() => store.hasPermission('user:edit'))
@@ -113,11 +113,14 @@ const list = ref([])
 const loading = ref(false)
 const forbidden = ref(false)
 
+// 角色选项取自后端 role 表，避免前端硬编码角色组合
+const roleOptions = ref([])
+
 const editVisible = ref(false)
 const editing = ref(false)
 const saving = ref(false)
 const editFormRef = ref()
-const editForm = reactive({ id: null, username: '', password: '', nickname: '', roleType: 'USER' })
+const editForm = reactive({ id: null, username: '', password: '', nickname: '', roleCodes: [] })
 const editRules = {
   username: [
     { required: true, message: '请输入用户名', trigger: 'blur' },
@@ -127,7 +130,7 @@ const editRules = {
     { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 6, max: 50, message: '密码至少 6 位', trigger: 'blur' }
   ],
-  roleType: [{ required: true, message: '请选择角色', trigger: 'change' }]
+  roleCodes: [{ required: true, message: '至少选择一个角色', trigger: 'change' }]
 }
 
 const resetVisible = ref(false)
@@ -145,10 +148,10 @@ function formatTime(v) {
   return String(v).replace('T', ' ').substring(0, 19)
 }
 
+// 角色名称以 role 表为准，加载失败时退回显示角色代码
 function roleLabel(code) {
-  if (code === 'ROLE_ADMIN') return '管理员'
-  if (code === 'ROLE_USER') return '普通用户'
-  return code
+  const hit = roleOptions.value.find(r => r.code === code)
+  return hit ? hit.name : code
 }
 
 async function load() {
@@ -166,30 +169,31 @@ async function load() {
   }
 }
 
+async function loadRoles() {
+  try {
+    roleOptions.value = await listRoles()
+  } catch {
+    roleOptions.value = []
+  }
+}
+
 function openCreate() {
   editing.value = false
-  Object.assign(editForm, { id: null, username: '', password: '', nickname: '', roleType: 'USER' })
+  Object.assign(editForm, { id: null, username: '', password: '', nickname: '', roleCodes: ['ROLE_USER'] })
   editVisible.value = true
   nextTick(() => editFormRef.value?.clearValidate())
 }
 
-function roleCodesOf(roleType) {
-  if (roleType === 'ADMIN') return ['ROLE_ADMIN']
-  if (roleType === 'BOTH') return ['ROLE_ADMIN', 'ROLE_USER']
-  return ['ROLE_USER']
-}
-
 function openEdit(row) {
   editing.value = true
-  const rowRoles = row.roles || []
-  const hasAdmin = rowRoles.includes('ROLE_ADMIN')
-  const hasUser = rowRoles.includes('ROLE_USER')
+  // 只保留后端仍存在的角色，防止历史脏数据回显成无效勾选项
+  const validCodes = new Set(roleOptions.value.map(r => r.code))
   Object.assign(editForm, {
     id: row.id,
     username: row.username,
     password: '',
     nickname: row.nickname || '',
-    roleType: hasAdmin && hasUser ? 'BOTH' : hasAdmin ? 'ADMIN' : 'USER'
+    roleCodes: (row.roles || []).filter(code => validCodes.has(code))
   })
   editVisible.value = true
   nextTick(() => editFormRef.value?.clearValidate())
@@ -201,14 +205,14 @@ async function submitEdit() {
     saving.value = true
     try {
       if (editing.value) {
-        await updateAccount(editForm.id, { nickname: editForm.nickname, roleCodes: roleCodesOf(editForm.roleType) })
+        await updateAccount(editForm.id, { nickname: editForm.nickname, roleCodes: [...editForm.roleCodes] })
         ElMessage.success('账号已保存')
       } else {
         await createAccount({
           username: editForm.username,
           password: editForm.password,
           nickname: editForm.nickname,
-          roleCodes: roleCodesOf(editForm.roleType)
+          roleCodes: [...editForm.roleCodes]
         })
         ElMessage.success('账号已创建')
       }
@@ -251,6 +255,6 @@ onMounted(async () => {
   } catch {
     // 认证失效由 request 拦截器处理
   }
-  await load()
+  await Promise.all([loadRoles(), load()])
 })
 </script>

@@ -20,7 +20,7 @@ const routes = [
         path: 'time-block',
         name: 'time-block',
         component: () => import('../views/TimeBlockView.vue'),
-        meta: { title: '时间记录', icon: 'Clock' }
+        meta: { title: '时间记录', icon: 'Clock', permission: 'timeblock:view' }
       },
       {
         path: 'daily-task',

@@ -10,7 +10,7 @@
           <el-icon><HomeFilled /></el-icon>
           <span>首页</span>
         </el-menu-item>
-        <el-menu-item index="/time-block">
+        <el-menu-item v-if="store.hasPermission('timeblock:view')" index="/time-block">
           <el-icon><Clock /></el-icon>
           <span>时间记录</span>
         </el-menu-item>
@@ -80,9 +80,10 @@ const TITLE_MAP = {
 const activePath = computed(() => route.path)
 const currentTitle = computed(() => TITLE_MAP[route.path] || '首页')
 
-// 老 token（RBAC 上线前签发）不含角色信息，进入主框架时自动补全一次
+// 老 token（RBAC 上线前签发，或签发于某批权限种子之前）的角色/权限快照不完整，
+// 进入主框架时自动补全一次，避免菜单按过期快照误判为无权限而隐藏
 onMounted(async () => {
-  if (store.isLogin && store.roles.length === 0) {
+  if (store.isLogin && (store.roles.length === 0 || store.permissions.length === 0)) {
     try {
       store.setAuth(await me())
     } catch {
