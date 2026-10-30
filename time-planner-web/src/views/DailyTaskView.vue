@@ -66,7 +66,7 @@
         <el-table-column label="优先级" width="90">
           <template #default="{ row }">{{ priorityText(row.priority) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="210">
+        <el-table-column label="操作" width="280">
           <template #default="{ row }">
             <el-button
               v-if="row.status !== 'SKIPPED'"
@@ -79,6 +79,15 @@
             </el-button>
             <el-button v-else link type="primary" size="small" @click="onRestore(row)">
               恢复
+            </el-button>
+            <el-button
+              v-if="row.status === 'DONE'"
+              link
+              type="success"
+              size="small"
+              @click="openRecord(row)"
+            >
+              {{ recordedBlocks[row.id] ? '编辑补记' : '补记时间' }}
             </el-button>
             <template v-if="row.source === 'MANUAL'">
               <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
@@ -120,6 +129,51 @@
         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 打卡后补记时间（可选，不影响打卡状态） -->
+    <el-dialog
+      v-model="recordDialog"
+      :title="editingBlockId ? '编辑补记时间' : '补记时间'"
+      width="420px"
+    >
+      <el-form label-width="72px">
+        <el-form-item label="任务">
+          <span class="record-task">{{ recordTask?.title }}</span>
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-select v-model="recordForm.categoryId" style="width: 100%" placeholder="选择分类">
+            <el-option v-for="c in categories" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="日期">
+          <span>{{ recordForm.date }}</span>
+        </el-form-item>
+        <el-form-item label="时间">
+          <el-time-picker
+            v-model="recordForm.startTime"
+            format="HH:mm"
+            value-format="HH:mm"
+            placeholder="开始"
+            style="width: 45%"
+          />
+          <span class="time-sep">至</span>
+          <el-time-picker
+            v-model="recordForm.endTime"
+            format="HH:mm"
+            value-format="HH:mm"
+            placeholder="结束"
+            style="width: 45%"
+          />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="recordForm.note" maxlength="200" placeholder="选填，默认使用任务标题" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="recordDialog = false">取消</el-button>
+        <el-button type="primary" :loading="recordSaving" @click="submitRecord">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -134,6 +188,17 @@ import {
   changeDailyTaskStatus,
   deleteDailyTask
 } from '../api/dailyTask'
+import { createTimeBlock, listTimeBlocks, updateTimeBlock } from '../api/timeBlock'
+import { listCategories } from '../api/category'
+import { useUserStore } from '../stores/user'
+import {
+  createRecordDraft,
+  createEditDraft,
+  buildRecordNote,
+  parseTaskId,
+  validateRecordForm,
+  buildTimeBlockPayload
+} from '../utils/taskTimeRecord'
 
 const PRIORITY_TEXT = { 1: '核心', 2: '重要', 3: '可选' }
 
@@ -152,6 +217,15 @@ const dialog = ref(false)
 const editingId = ref(null)
 
 const form = reactive({ title: '', estMinutes: 30, priority: 2 })
+
+const recordDialog = ref(false)
+const recordSaving = ref(false)
+const recordTask = ref(null)
+const categories = ref([])
+const recordForm = reactive({ categoryId: null, date: '', startTime: '', endTime: '', note: '' })
+const recordedBlocks = ref({})
+const editingBlockId = ref(null)
+const store = useUserStore()
 
 const today = computed(() => stats.value.todayStats || {})
 const rateText = computed(() => `${today.value.completionRate ?? 0}%`)
@@ -182,6 +256,28 @@ async function reload() {
     stats.value = stat
   } finally {
     loading.value = false
+  }
+  await loadRecorded()
+}
+
+/** 载入当日补记时间块，按 source 中的任务 ID 建立映射，用于按钮态与编辑回填 */
+async function loadRecorded() {
+  if (!store.hasPermission('timeblock:view')) {
+    recordedBlocks.value = {}
+    return
+  }
+  try {
+    const blocks = await listTimeBlocks(date.value)
+    const map = {}
+    blocks.forEach(b => {
+      const taskId = parseTaskId(b.source)
+      if (taskId) {
+        map[taskId] = b
+      }
+    })
+    recordedBlocks.value = map
+  } catch {
+    recordedBlocks.value = {}
   }
 }
 
@@ -253,6 +349,45 @@ async function onDelete(row) {
   await reload()
 }
 
+/** 打卡成功后可选补记时间：只写时间记录，不回写任务 */
+async function openRecord(row) {
+  recordTask.value = row
+  const block = recordedBlocks.value[row.id]
+  editingBlockId.value = block ? block.id : null
+  if (!categories.value.length) {
+    categories.value = await listCategories()
+  }
+  Object.assign(
+    recordForm,
+    block ? createEditDraft(block) : createRecordDraft(row, categories.value, todayStr())
+  )
+  recordDialog.value = true
+}
+
+async function submitRecord() {
+  const error = validateRecordForm(recordForm, todayStr())
+  if (error) {
+    ElMessage.warning(error)
+    return
+  }
+  recordSaving.value = true
+  try {
+    const payload = buildTimeBlockPayload(recordForm, recordTask.value.id)
+    payload.note = buildRecordNote(recordForm.note.trim() || recordTask.value.title)
+    if (editingBlockId.value) {
+      await updateTimeBlock(editingBlockId.value, payload)
+      ElMessage.success('已更新补记时间')
+    } else {
+      const created = await createTimeBlock(payload)
+      ElMessage.success(created.length > 1 ? `已记录，跨天拆分为 ${created.length} 条` : '已记入时间记录')
+    }
+    recordDialog.value = false
+    await reload()
+  } finally {
+    recordSaving.value = false
+  }
+}
+
 onMounted(reload)
 </script>
 
@@ -316,6 +451,13 @@ onMounted(reload)
 .unit {
   margin-left: 8px;
   font-size: 13px;
+  color: #909399;
+}
+.record-task {
+  color: #303133;
+}
+.time-sep {
+  margin: 0 8px;
   color: #909399;
 }
 </style>
