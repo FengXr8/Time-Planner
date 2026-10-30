@@ -1,0 +1,17 @@
+# 构建产物
+time-planner/target/
+time-planner-web/dist/
+time-planner-web/node_modules/
+
+# IDE / 编辑器
+.idea/
+*.iml
+
+# 工具缓存
+.obsidian/
+.workbuddy/
+
+# 日志与临时文件
+*.log
+dev.err
+dev.out

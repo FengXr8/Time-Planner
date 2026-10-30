@@ -1,0 +1,103 @@
+<template>
+  <el-container style="height: 100%">
+    <el-aside class="app-aside" width="210px">
+      <div class="app-logo">
+        <el-icon :size="20"><Clock /></el-icon>
+        <span>时间规划系统</span>
+      </div>
+      <el-menu :default-active="activePath" router>
+        <el-menu-item index="/dashboard">
+          <el-icon><HomeFilled /></el-icon>
+          <span>首页</span>
+        </el-menu-item>
+        <el-menu-item index="/time-block">
+          <el-icon><Clock /></el-icon>
+          <span>时间记录</span>
+        </el-menu-item>
+        <el-menu-item index="/daily-task">
+          <el-icon><List /></el-icon>
+          <span>每日清单</span>
+        </el-menu-item>
+        <el-menu-item index="/study-plan">
+          <el-icon><Notebook /></el-icon>
+          <span>学习计划</span>
+        </el-menu-item>
+        <el-menu-item index="/stats">
+          <el-icon><DataLine /></el-icon>
+          <span>统计分析</span>
+        </el-menu-item>
+        <el-menu-item v-if="store.hasPermission('user:list')" index="/admin/users">
+          <el-icon><User /></el-icon>
+          <span>账号管理</span>
+        </el-menu-item>
+      </el-menu>
+    </el-aside>
+
+    <el-container>
+      <el-header class="app-header">
+        <div class="page-title">{{ currentTitle }}</div>
+        <el-dropdown @command="onCommand">
+          <span style="cursor: pointer; display: flex; align-items: center; gap: 6px">
+            <el-icon><UserFilled /></el-icon>
+            {{ store.nickname || '未登录' }}
+            <el-icon><ArrowDown /></el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-header>
+
+      <el-main class="app-main">
+        <router-view />
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<script setup>
+import { computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUserStore } from '../stores/user'
+import { me } from '../api/auth'
+
+const route = useRoute()
+const router = useRouter()
+const store = useUserStore()
+
+const TITLE_MAP = {
+  '/dashboard': '首页',
+  '/time-block': '时间记录',
+  '/daily-task': '每日清单',
+  '/study-plan': '学习计划',
+  '/stats': '统计分析',
+  '/admin/users': '账号管理'
+}
+
+const activePath = computed(() => route.path)
+const currentTitle = computed(() => TITLE_MAP[route.path] || '首页')
+
+// 老 token（RBAC 上线前签发）不含角色信息，进入主框架时自动补全一次
+onMounted(async () => {
+  if (store.isLogin && store.roles.length === 0) {
+    try {
+      store.setAuth(await me())
+    } catch {
+      store.logout()
+      router.push('/login')
+    }
+  }
+})
+
+async function onCommand(cmd) {
+  if (cmd === 'logout') {
+    await ElMessageBox.confirm('确定要退出登录吗？', '提示', { type: 'warning' })
+    store.logout()
+    ElMessage.success('已退出登录')
+    router.push('/login')
+  }
+}
+</script>

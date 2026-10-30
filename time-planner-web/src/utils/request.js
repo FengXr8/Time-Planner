@@ -1,0 +1,47 @@
+import axios from 'axios'
+import { ElMessage } from 'element-plus'
+import { useUserStore } from '../stores/user'
+import router from '../router'
+
+const request = axios.create({
+  baseURL: '/api',
+  timeout: 15000
+})
+
+request.interceptors.request.use(config => {
+  const store = useUserStore()
+  if (store.token) {
+    config.headers.Authorization = `Bearer ${store.token}`
+  }
+  return config
+})
+
+request.interceptors.response.use(
+  response => {
+    const body = response.data
+    // 后端统一响应体：{ code, message, data }，code=0 为成功
+    if (body && body.code === 0) {
+      return body.data
+    }
+    ElMessage.error(body?.message || '请求失败')
+    return Promise.reject(new Error(body?.message || '请求失败'))
+  },
+  error => {
+    const status = error.response?.status
+    if (status === 401) {
+      const store = useUserStore()
+      store.logout()
+      router.push('/login')
+      ElMessage.warning('登录已过期，请重新登录')
+    } else if (status === 403) {
+      ElMessage.error(error.response?.data?.message || '无访问权限')
+    } else if (error.code === 'ECONNABORTED') {
+      ElMessage.error('请求超时，请检查后端服务是否已启动')
+    } else {
+      ElMessage.error(`网络异常，无法连接后端服务（${error.message}）`)
+    }
+    return Promise.reject(error)
+  }
+)
+
+export default request

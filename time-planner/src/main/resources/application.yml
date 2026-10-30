@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: time-planner
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # phpStudy 默认账号 root/root；如果你的密码不同，改这里
+    url: jdbc:mysql://localhost:3307/time_planner?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: root
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 开发期打印 SQL，论文调试期保留
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+# 自定义配置项
+timeplanner:
+  jwt:
+    # 生产环境必须换成环境变量注入；此处 32 字节以上随机串即可
+    secret: time-planner-dev-secret-key-please-change-in-prod-2026
+    expire-hours: 2
+
+server:
+  port: 8080

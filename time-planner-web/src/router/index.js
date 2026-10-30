@@ -1,0 +1,75 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { useUserStore } from '../stores/user'
+import MainLayout from '../layouts/MainLayout.vue'
+
+const routes = [
+  { path: '/login', name: 'login', component: () => import('../views/LoginView.vue') },
+  {
+    path: '/',
+    component: MainLayout,
+    redirect: '/dashboard',
+    children: [
+      {
+        path: 'dashboard',
+        name: 'dashboard',
+        component: () => import('../views/DashboardView.vue'),
+        meta: { title: '首页', icon: 'HomeFilled' }
+      },
+      {
+        path: 'time-block',
+        name: 'time-block',
+        component: () => import('../views/TimeBlockView.vue'),
+        meta: { title: '时间记录', icon: 'Clock' }
+      },
+      {
+        path: 'daily-task',
+        name: 'daily-task',
+        component: () => import('../views/DailyTaskView.vue'),
+        meta: { title: '每日清单', icon: 'List' }
+      },
+      {
+        path: 'study-plan',
+        name: 'study-plan',
+        component: () => import('../views/StudyPlanView.vue'),
+        meta: { title: '学习计划', icon: 'Notebook' }
+      },
+      {
+        path: 'stats',
+        name: 'stats',
+        component: () => import('../views/StatsView.vue'),
+        meta: { title: '统计分析', icon: 'DataLine' }
+      },
+      {
+        path: 'admin/users',
+        name: 'admin-users',
+        component: () => import('../views/AdminUsersView.vue'),
+        meta: { title: '账号管理', icon: 'User', permission: 'user:list' }
+      }
+    ]
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/dashboard' }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes
+})
+
+router.beforeEach(to => {
+  const store = useUserStore()
+  if (to.path !== '/login' && !store.isLogin) {
+    return { path: '/login' }
+  }
+  if (to.path === '/login' && store.isLogin) {
+    return { path: '/dashboard' }
+  }
+  // 前端按权限拦截（真正的校验在后端拦截器，这里只是提前拦一道）
+  const need = to.meta?.permission
+  if (need && !store.hasPermission(need)) {
+    ElMessage.warning('当前账号没有访问该页面的权限')
+    return { path: '/dashboard' }
+  }
+})
+
+export default router

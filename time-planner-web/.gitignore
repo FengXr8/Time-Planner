@@ -1,0 +1,6 @@
+node_modules
+dist
+.vite
+*.local
+npm-install.log
+npm-install.err
