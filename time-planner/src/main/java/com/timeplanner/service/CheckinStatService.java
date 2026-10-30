@@ -87,10 +87,12 @@ public class CheckinStatService {
 
     /**
      * 展示用连续天数：今天已达标则含今天，否则取截至昨天（无任务日自动跳过）
+     * 查询未来日期时按今天计算，未来日期不参与连续天数
      */
     public int currentStreak(Long userId, LocalDate date) {
-        DailyDayStatVO today = computeDayStat(userId, date);
-        int prev = previousStreak(userId, date);
+        LocalDate effective = date.isAfter(LocalDate.now()) ? LocalDate.now() : date;
+        DailyDayStatVO today = computeDayStat(userId, effective);
+        int prev = previousStreak(userId, effective);
         return today.getSuccess() ? prev + 1 : prev;
     }
 
