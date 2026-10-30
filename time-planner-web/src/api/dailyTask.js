@@ -1,0 +1,20 @@
+import request from '../utils/request'
+
+/** 某日清单，date 格式 yyyy-MM-dd */
+export const listDailyTasks = date => request.get('/daily-tasks', { params: { date } })
+
+/** 当日完成率 + 当前连续天数 + 近 7 天历史 */
+export const getDailyStats = date => request.get('/daily-tasks/stats', { params: { date } })
+
+/** 新增手工任务 */
+export const createDailyTask = data => request.post('/daily-tasks', data)
+
+/** 修改内容（仅手工任务） */
+export const updateDailyTask = (id, data) => request.put(`/daily-tasks/${id}`, data)
+
+/** 状态变更：TODO / DONE / SKIPPED */
+export const changeDailyTaskStatus = (id, status) =>
+  request.put(`/daily-tasks/${id}/status`, { status })
+
+/** 删除（仅手工任务） */
+export const deleteDailyTask = id => request.delete(`/daily-tasks/${id}`)
