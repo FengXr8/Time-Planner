@@ -15,3 +15,5 @@ time-planner-web/node_modules/
 *.log
 dev.err
 dev.out
+backend.out
+backend.err
