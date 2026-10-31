@@ -8,6 +8,8 @@ import com.timeplanner.dto.DailyTaskRequest;
 import com.timeplanner.dto.DailyTaskVO;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.mapper.DailyTaskMapper;
+import com.timeplanner.plan.entity.PlanTask;
+import com.timeplanner.plan.mapper.PlanTaskMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,10 +32,13 @@ public class DailyTaskService {
 
     private final DailyTaskMapper dailyTaskMapper;
     private final CheckinStatService checkinStatService;
+    private final PlanTaskMapper planTaskMapper;
 
-    public DailyTaskService(DailyTaskMapper dailyTaskMapper, CheckinStatService checkinStatService) {
+    public DailyTaskService(DailyTaskMapper dailyTaskMapper, CheckinStatService checkinStatService,
+                            PlanTaskMapper planTaskMapper) {
         this.dailyTaskMapper = dailyTaskMapper;
         this.checkinStatService = checkinStatService;
+        this.planTaskMapper = planTaskMapper;
     }
 
     /** 按日期查询（手工在前按排序号，计划任务同样按排序号） */
@@ -108,6 +113,13 @@ public class DailyTaskService {
         task.setStatus(status);
         task.setCompletedAt(DailyTask.STATUS_DONE.equals(status) ? LocalDateTime.now() : null);
         dailyTaskMapper.updateById(task);
+
+        // 打卡回流（模块 E）：计划任务的状态同步回 plan_task，完成率统计才有数据源
+        if (DailyTask.SOURCE_PLAN.equals(task.getSource()) && task.getPlanTaskId() != null) {
+            planTaskMapper.updateStatusByDailyTask(task.getPlanTaskId(),
+                    DailyTask.STATUS_DONE.equals(status) ? PlanTask.STATUS_DONE : PlanTask.STATUS_DISPENSED);
+        }
+
         checkinStatService.recalcRange(userId, task.getTaskDate());
         return toVO(task);
     }

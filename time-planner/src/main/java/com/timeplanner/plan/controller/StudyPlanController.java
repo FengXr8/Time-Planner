@@ -7,6 +7,7 @@ import com.timeplanner.plan.dto.PlanDetailVO;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
+import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.service.StudyPlanService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
@@ -64,5 +65,39 @@ public class StudyPlanController {
     public Result<DispatchResultVO> confirm(@RequestAttribute("currentUserId") Long userId,
                                             @PathVariable Long id) {
         return Result.ok(studyPlanService.confirm(userId, id));
+    }
+
+    /** 进度统计：模块 F 前置数据源 */
+    @GetMapping("/{id}/progress")
+    @RequirePermission("plan:view")
+    public Result<PlanProgressVO> progress(@RequestAttribute("currentUserId") Long userId,
+                                           @PathVariable Long id) {
+        return Result.ok(studyPlanService.progress(userId, id));
+    }
+
+    /** 暂停：CONFIRMED → PAUSED（逻辑删除明天及以后的投影） */
+    @PostMapping("/{id}/pause")
+    @RequirePermission("plan:edit")
+    public Result<Void> pause(@RequestAttribute("currentUserId") Long userId,
+                              @PathVariable Long id) {
+        studyPlanService.pause(userId, id);
+        return Result.ok();
+    }
+
+    /** 恢复：PAUSED → CONFIRMED（复活投影并重新装填剩余任务） */
+    @PostMapping("/{id}/resume")
+    @RequirePermission("plan:edit")
+    public Result<DispatchResultVO> resume(@RequestAttribute("currentUserId") Long userId,
+                                           @PathVariable Long id) {
+        return Result.ok(studyPlanService.resume(userId, id));
+    }
+
+    /** 完成：CONFIRMED/PAUSED → COMPLETED */
+    @PostMapping("/{id}/complete")
+    @RequirePermission("plan:edit")
+    public Result<Void> complete(@RequestAttribute("currentUserId") Long userId,
+                                 @PathVariable Long id) {
+        studyPlanService.complete(userId, id);
+        return Result.ok();
     }
 }

@@ -5,6 +5,7 @@ import com.timeplanner.common.BizException;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.plan.dispatch.dto.DelayedTaskVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
+import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.mapper.PlanTaskMapper;
@@ -16,11 +17,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -40,6 +45,7 @@ public class DispatchService {
     private final DailyTaskUpsertMapper dailyTaskUpsertMapper;
     private final GreedyDispatcher dispatcher;
     private final ReviewGenerator reviewGenerator;
+    private final PlanStateMachine stateMachine;
     private final List<CapacityProvider> capacityProviders;
     private final int startOffsetDays;
     private final double newTaskRatio;
@@ -50,6 +56,7 @@ public class DispatchService {
                            DailyTaskUpsertMapper dailyTaskUpsertMapper,
                            GreedyDispatcher dispatcher,
                            ReviewGenerator reviewGenerator,
+                           PlanStateMachine stateMachine,
                            List<CapacityProvider> capacityProviders,
                            @Value("${timeplanner.plan.dispatch.start-offset-days:1}") int startOffsetDays,
                            @Value("${timeplanner.plan.dispatch.new-task-ratio:0.8}") double newTaskRatio) {
@@ -59,6 +66,7 @@ public class DispatchService {
         this.dailyTaskUpsertMapper = dailyTaskUpsertMapper;
         this.dispatcher = dispatcher;
         this.reviewGenerator = reviewGenerator;
+        this.stateMachine = stateMachine;
         this.capacityProviders = capacityProviders;
         this.startOffsetDays = startOffsetDays;
         this.newTaskRatio = newTaskRatio;
@@ -70,14 +78,93 @@ public class DispatchService {
      */
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO confirmAndDispatch(StudyPlan plan) {
-        StudyPlan locked = studyPlanMapper.selectByIdForUpdate(plan.getId());
-        if (locked == null) {
-            throw new BizException(1006, "计划不存在或无权限");
-        }
+        StudyPlan locked = lock(plan);
         if (!StudyPlan.STATUS_DRAFT.equals(locked.getStatus())) {
             return existingResult(locked);
         }
+        stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
+        return doDispatch(locked, false);
+    }
 
+    /**
+     * 暂停：明天及以后的计划投影逻辑删除，对应任务回 PENDING；今天与过去一行不动。
+     * 只回退 DISPENSED 的任务，已打卡 DONE 的不动，避免把已完成的工作重新排一遍。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void pause(StudyPlan plan) {
+        StudyPlan locked = lock(plan);
+        stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_PAUSED);
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
+        List<DailyTask> projections =
+                dailyTaskUpsertMapper.selectPlanProjectionsFrom(locked.getId(), tomorrow);
+        for (DailyTask projection : projections) {
+            dailyTaskUpsertMapper.logicalDeleteById(projection.getId());
+            planTaskMapper.resetToPending(projection.getPlanTaskId());
+        }
+        advanceStatus(locked.getId(), StudyPlan.STATUS_PAUSED);
+        log.info("[Dispatch] planId={} 已暂停：逻辑删除 {} 条未来投影", locked.getId(), projections.size());
+    }
+
+    /**
+     * 恢复：PAUSED → CONFIRMED，重新装填被回退的 PENDING 新知任务，
+     * 并批量复活暂停时逻辑删除的复习任务投影（复习任务日期保持原样、不参与重排）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO resume(StudyPlan plan) {
+        StudyPlan locked = lock(plan);
+        stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
+        DispatchResultVO result = doDispatch(locked, true);
+        dailyTaskUpsertMapper.reviveReviewProjections(locked.getId());
+        return result;
+    }
+
+    /** 完成：CONFIRMED/PAUSED → COMPLETED，只做状态流转，不动任何投影 */
+    @Transactional(rollbackFor = Exception.class)
+    public void complete(StudyPlan plan) {
+        StudyPlan locked = lock(plan);
+        stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_COMPLETED);
+        advanceStatus(locked.getId(), StudyPlan.STATUS_COMPLETED);
+        log.info("[Dispatch] planId={} 已完成", locked.getId());
+    }
+
+    /** 进度统计（当前版本，不含 ARCHIVED）；completionRate 为百分比 0-100 */
+    public PlanProgressVO progress(StudyPlan plan) {
+        List<PlanTask> tasks = planTaskMapper.selectList(new QueryWrapper<PlanTask>()
+                .eq("plan_id", plan.getId())
+                .eq("version", plan.getCurrentVersion())
+                .ne("status", PlanTask.STATUS_ARCHIVED));
+
+        int dispensed = 0;
+        int done = 0;
+        int delayed = 0;
+        int pending = 0;
+        LocalDate first = null;
+        LocalDate last = null;
+        for (PlanTask task : tasks) {
+            if (PlanTask.STATUS_DONE.equals(task.getStatus())) {
+                done++;
+                dispensed++;
+            } else if (PlanTask.STATUS_DISPENSED.equals(task.getStatus())) {
+                dispensed++;
+            } else if (PlanTask.STATUS_DELAYED.equals(task.getStatus())) {
+                delayed++;
+            } else if (PlanTask.STATUS_PENDING.equals(task.getStatus())) {
+                pending++;
+            }
+            LocalDate date = task.getDispensedDate();
+            if (date != null) {
+                first = first == null || date.isBefore(first) ? date : first;
+                last = last == null || date.isAfter(last) ? date : last;
+            }
+        }
+        BigDecimal rate = dispensed == 0 ? BigDecimal.ZERO
+                : BigDecimal.valueOf(done).multiply(BigDecimal.valueOf(100))
+                        .divide(BigDecimal.valueOf(dispensed), 2, RoundingMode.HALF_UP);
+        return new PlanProgressVO(tasks.size(), dispensed, done, delayed, pending, rate, first, last);
+    }
+
+    /** confirm / resume 共用的下发主流程；resume 时额外复活被暂停逻辑删除的投影 */
+    private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode) {
         LocalDate today = LocalDate.now();
         if (locked.getDeadline() == null || locked.getDeadline().isBefore(today)) {
             throw new BizException(1012, "截止日期已过，请先修改截止日期");
@@ -85,6 +172,11 @@ public class DispatchService {
 
         List<GreedyDispatcher.Candidate> candidates = loadCandidates(locked);
         if (candidates.isEmpty()) {
+            if (resumeMode) {
+                // 剩余任务都已在今天及以前，无需重新装填，仅恢复状态
+                advanceStatus(locked.getId(), StudyPlan.STATUS_CONFIRMED);
+                return existingResult(locked);
+            }
             throw new BizException(1010, "计划没有任务，请先添加或重新生成");
         }
 
@@ -98,22 +190,34 @@ public class DispatchService {
         GreedyDispatcher.Outcome outcome =
                 dispatcher.dispatch(candidates, capFn, budgetFn, from, locked.getDeadline());
 
-        writePlacements(locked, outcome);
-        List<ReviewGenerator.ReviewTask> reviews = writeReviews(locked, outcome);
+        writePlacements(locked, outcome, resumeMode);
+        List<ReviewGenerator.ReviewTask> reviews = writeReviews(locked, outcome, resumeMode);
 
-        StudyPlan statusUpdate = new StudyPlan();
-        statusUpdate.setId(locked.getId());
-        statusUpdate.setStatus(StudyPlan.STATUS_CONFIRMED);
-        studyPlanMapper.updateById(statusUpdate);
+        advanceStatus(locked.getId(), StudyPlan.STATUS_CONFIRMED);
 
-        log.info("[Dispatch] planId={} 确认下发完成：排入 {} 条（独占 {}），复习 {} 条，延期 {} 条",
-                locked.getId(), outcome.placements().size(), outcome.soloCount(),
-                reviews.size(), outcome.delayed().size());
+        log.info("[Dispatch] planId={} {}完成：排入 {} 条（独占 {}），复习 {} 条，延期 {} 条",
+                locked.getId(), resumeMode ? "恢复" : "确认", outcome.placements().size(),
+                outcome.soloCount(), reviews.size(), outcome.delayed().size());
 
         return buildResult(outcome, reviews);
     }
 
-    /** 加载当前版本下待下发的非复习任务，并从阶段补齐 phaseSeq */
+    private StudyPlan lock(StudyPlan plan) {
+        StudyPlan locked = studyPlanMapper.selectByIdForUpdate(plan.getId());
+        if (locked == null) {
+            throw new BizException(1006, "计划不存在或无权限");
+        }
+        return locked;
+    }
+
+    private void advanceStatus(Long planId, String status) {
+        StudyPlan update = new StudyPlan();
+        update.setId(planId);
+        update.setStatus(status);
+        studyPlanMapper.updateById(update);
+    }
+
+    /** 加载当前版本下待下发的任务：只取新知（is_review=0），复习任务不参与重排 */
     private List<GreedyDispatcher.Candidate> loadCandidates(StudyPlan plan) {
         List<GreedyDispatcher.Candidate> candidates = new ArrayList<>();
         for (PlanTreeService.PhaseWithTasks phase : treeService.loadTree(plan.getId(), plan.getCurrentVersion())) {
@@ -128,13 +232,17 @@ public class DispatchService {
         return candidates;
     }
 
-    /** 状态推进 + daily_task 投影写入（同一事务） */
-    private void writePlacements(StudyPlan plan, GreedyDispatcher.Outcome outcome) {
+    /** 状态推进 + daily_task 投影写入（同一事务）；resume 时先复活被逻辑删除的同行 */
+    private void writePlacements(StudyPlan plan, GreedyDispatcher.Outcome outcome, boolean reviveDeleted) {
         for (GreedyDispatcher.Placement placement : outcome.placements()) {
             PlanTask task = placement.task();
             task.setStatus(PlanTask.STATUS_DISPENSED);
             task.setDispensedDate(placement.date());
             planTaskMapper.updateById(task);
+
+            if (reviveDeleted) {
+                dailyTaskUpsertMapper.revive(task.getId(), placement.date());
+            }
 
             DailyTask daily = new DailyTask();
             daily.setUserId(plan.getUserId());
@@ -160,14 +268,35 @@ public class DispatchService {
      * 复习任务生成并落库：plan_task 插入新行（is_review=1）+ daily_task 投影。
      * 复习与当日新知耗时叠加，超过 cap×1.2 时按配置顺延，越过截止日则丢弃该轮。
      */
-    private List<ReviewGenerator.ReviewTask> writeReviews(StudyPlan plan, GreedyDispatcher.Outcome outcome) {
+    private List<ReviewGenerator.ReviewTask> writeReviews(StudyPlan plan,
+                                                         GreedyDispatcher.Outcome outcome,
+                                                         boolean reviveDeleted) {
         Map<LocalDate, Integer> newUsed = new HashMap<>();
         for (GreedyDispatcher.Placement placement : outcome.placements()) {
             newUsed.merge(placement.date(), estOf(placement.task()), Integer::sum);
         }
+        // 只为新知任务生成复习；resume 时重排的复习任务不再派生新一轮
+        List<GreedyDispatcher.Placement> knowledge = outcome.placements().stream()
+                .filter(p -> !Integer.valueOf(1).equals(p.task().getIsReview()))
+                .toList();
+        if (reviveDeleted && !knowledge.isEmpty()) {
+            // 恢复时旧的复习任务已回 PENDING 并随本次重排，避免重复创建同一源任务的复习
+            Set<Long> reviewed = new HashSet<>();
+            for (PlanTask review : planTaskMapper.selectList(new QueryWrapper<PlanTask>()
+                    .eq("plan_id", plan.getId())
+                    .eq("version", plan.getCurrentVersion())
+                    .eq("is_review", 1))) {
+                if (review.getReviewOfTaskId() != null) {
+                    reviewed.add(review.getReviewOfTaskId());
+                }
+            }
+            knowledge = knowledge.stream()
+                    .filter(p -> !reviewed.contains(p.task().getId()))
+                    .toList();
+        }
         Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
         List<ReviewGenerator.ReviewTask> reviews = reviewGenerator.generate(
-                outcome.placements(), newUsed, plan.getDeadline(), capFn);
+                knowledge, newUsed, plan.getDeadline(), capFn);
 
         for (ReviewGenerator.ReviewTask review : reviews) {
             PlanTask source = review.source().task();

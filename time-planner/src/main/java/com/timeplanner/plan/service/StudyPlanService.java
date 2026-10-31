@@ -10,6 +10,7 @@ import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
 import com.timeplanner.plan.dispatch.DispatchService;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
+import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.slf4j.Logger;
@@ -160,6 +161,29 @@ public class StudyPlanService {
     public DispatchResultVO confirm(Long userId, Long id) {
         StudyPlan plan = getOwned(userId, id);
         return dispatchService.confirmAndDispatch(plan);
+    }
+
+    /** 暂停：CONFIRMED → PAUSED，明天及以后的计划投影逻辑删除 */
+    @Transactional(rollbackFor = Exception.class)
+    public void pause(Long userId, Long id) {
+        dispatchService.pause(getOwned(userId, id));
+    }
+
+    /** 恢复：PAUSED → CONFIRMED，复活投影并重新装填剩余任务 */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO resume(Long userId, Long id) {
+        return dispatchService.resume(getOwned(userId, id));
+    }
+
+    /** 完成：CONFIRMED/PAUSED → COMPLETED */
+    @Transactional(rollbackFor = Exception.class)
+    public void complete(Long userId, Long id) {
+        dispatchService.complete(getOwned(userId, id));
+    }
+
+    /** 进度统计（模块 F 前置） */
+    public PlanProgressVO progress(Long userId, Long id) {
+        return dispatchService.progress(getOwned(userId, id));
     }
 
     private StudyPlan getOwned(Long userId, Long id) {

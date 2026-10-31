@@ -7,6 +7,8 @@ import com.timeplanner.dto.DailyTaskRequest;
 import com.timeplanner.dto.DailyTaskVO;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.mapper.DailyTaskMapper;
+import com.timeplanner.plan.entity.PlanTask;
+import com.timeplanner.plan.mapper.PlanTaskMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,6 +52,9 @@ class DailyTaskServiceTest {
 
     @Mock
     private CheckinStatService checkinStatService;
+
+    @Mock
+    private PlanTaskMapper planTaskMapper;
 
     @InjectMocks
     private DailyTaskService service;
@@ -161,6 +166,34 @@ class DailyTaskServiceTest {
 
         // 两次状态变更都在同一事务内触发当日重算
         verify(checkinStatService, times(2)).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("T19 打卡回流：DONE→plan_task DONE；撤销/SKIPPED→DISPENSED")
+    void planTaskStatusFeedback() {
+        DailyTask task = task(18L, USER_ID, today, DailyTask.SOURCE_PLAN);
+        task.setPlanTaskId(50L);
+        when(dailyTaskMapper.selectById(18L)).thenReturn(task);
+
+        service.changeStatus(USER_ID, 18L, DailyTask.STATUS_DONE);
+        verify(planTaskMapper).updateStatusByDailyTask(50L, PlanTask.STATUS_DONE);
+
+        service.changeStatus(USER_ID, 18L, DailyTask.STATUS_TODO);
+        verify(planTaskMapper).updateStatusByDailyTask(50L, PlanTask.STATUS_DISPENSED);
+
+        service.changeStatus(USER_ID, 18L, DailyTask.STATUS_SKIPPED);
+        verify(planTaskMapper, times(2)).updateStatusByDailyTask(50L, PlanTask.STATUS_DISPENSED);
+    }
+
+    @Test
+    @DisplayName("T19 手工任务不回写 plan_task")
+    void manualTaskDoesNotFeedback() {
+        DailyTask task = task(19L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        when(dailyTaskMapper.selectById(19L)).thenReturn(task);
+
+        service.changeStatus(USER_ID, 19L, DailyTask.STATUS_DONE);
+
+        verify(planTaskMapper, never()).updateStatusByDailyTask(any(), any());
     }
 
     @Test

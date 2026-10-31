@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -64,7 +65,7 @@ class DispatchServiceTest {
     @BeforeEach
     void setUp() {
         service = new DispatchService(studyPlanMapper, planTaskMapper, treeService, upsertMapper,
-                new GreedyDispatcher(3, 300), new ReviewGenerator(2, 1.2),
+                new GreedyDispatcher(3, 300), new ReviewGenerator(2, 1.2), new PlanStateMachine(),
                 List.of(capacityProvider), 1, 0.8);
     }
 
@@ -124,6 +125,100 @@ class DispatchServiceTest {
             assertThat(t.getStatus()).isEqualTo(PlanTask.STATUS_DISPENSED);
             assertThat(t.getDispensedDate()).isBetween(today.plusDays(2), today.plusDays(4));
         });
+    }
+
+    @Test
+    @DisplayName("V14 暂停：明天及以后的投影逻辑删除、任务回 PENDING、计划置 PAUSED")
+    void pauseDeletesFutureProjections() {
+        StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(confirmed);
+        when(upsertMapper.selectPlanProjectionsFrom(PLAN_ID, today.plusDays(1)))
+                .thenReturn(List.of(projection(100L, 1L, today.plusDays(2)),
+                        projection(101L, 2L, today.plusDays(3))));
+
+        service.pause(confirmed);
+
+        verify(upsertMapper).logicalDeleteById(100L);
+        verify(upsertMapper).logicalDeleteById(101L);
+        verify(planTaskMapper).resetToPending(1L);
+        verify(planTaskMapper).resetToPending(2L);
+
+        ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
+        verify(studyPlanMapper).updateById(planCaptor.capture());
+        assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_PAUSED);
+    }
+
+    @Test
+    @DisplayName("V13 DRAFT 直接暂停：返回 1009")
+    void pauseDraftRejected() {
+        StudyPlan draft = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(draft);
+
+        assertThatThrownBy(() -> service.pause(draft))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1009));
+    }
+
+    @Test
+    @DisplayName("T16 恢复：只重排新知并复活其投影，复习任务不重排、投影批量复活")
+    void resumeRevivesDeletedProjections() {
+        StudyPlan paused = plan(StudyPlan.STATUS_PAUSED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(paused);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        PlanTask review = reviewTask(3L, 1L, 1);
+        review.setStatus(PlanTask.STATUS_DISPENSED);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1), review)));
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(review));
+
+        DispatchResultVO result = service.resume(paused);
+
+        verify(upsertMapper).revive(eq(1L), any(LocalDate.class));
+        verify(upsertMapper, times(1)).revive(anyLong(), any(LocalDate.class));
+        verify(upsertMapper).reviveReviewProjections(PLAN_ID);
+        verify(planTaskMapper, times(1)).updateById(any(PlanTask.class));
+        assertThat(result.dispensedCount()).isEqualTo(1);
+        assertThat(result.reviewCount()).isZero();
+
+        ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
+        verify(studyPlanMapper).updateById(planCaptor.capture());
+        assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("V13 CONFIRMED 直接完成：置 COMPLETED，不动任何投影")
+    void completeOnlyAdvancesStatus() {
+        StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(confirmed);
+
+        service.complete(confirmed);
+
+        verify(upsertMapper, never()).upsertPlanTask(any(DailyTask.class));
+        ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
+        verify(studyPlanMapper).updateById(planCaptor.capture());
+        assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_COMPLETED);
+    }
+
+    @Test
+    @DisplayName("V16 进度：done+dispensed 口径与完成率百分比")
+    void progressCounts() {
+        StudyPlan plan = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+                statusTask(1L, PlanTask.STATUS_DONE, today),
+                statusTask(2L, PlanTask.STATUS_DISPENSED, today.plusDays(1)),
+                statusTask(3L, PlanTask.STATUS_DELAYED, null),
+                statusTask(4L, PlanTask.STATUS_PENDING, null)));
+
+        var vo = service.progress(plan);
+
+        assertThat(vo.totalTasks()).isEqualTo(4);
+        assertThat(vo.dispensedCount()).isEqualTo(2);
+        assertThat(vo.doneCount()).isEqualTo(1);
+        assertThat(vo.delayedCount()).isEqualTo(1);
+        assertThat(vo.pendingCount()).isEqualTo(1);
+        assertThat(vo.completionRate()).isEqualByComparingTo("50.00");
+        assertThat(vo.firstDate()).isEqualTo(today);
+        assertThat(vo.lastDate()).isEqualTo(today.plusDays(1));
     }
 
     @Test
@@ -187,6 +282,41 @@ class DispatchServiceTest {
     }
 
     // ---------- 内部辅助 ----------
+
+    private PlanTask reviewTask(Long id, Long sourceId, int round) {
+        PlanTask task = new PlanTask();
+        task.setId(id);
+        task.setPlanId(PLAN_ID);
+        task.setVersion(1);
+        task.setTitle("复习" + id);
+        task.setSubject("科目");
+        task.setEstMinutes(15);
+        task.setPriority(PlanTask.PRIORITY_CORE);
+        task.setIsReview(1);
+        task.setReviewOfTaskId(sourceId);
+        task.setReviewRound(round);
+        task.setStatus(PlanTask.STATUS_PENDING);
+        return task;
+    }
+
+    private PlanTask statusTask(Long id, String status, LocalDate date) {
+        PlanTask task = new PlanTask();
+        task.setId(id);
+        task.setPlanId(PLAN_ID);
+        task.setVersion(1);
+        task.setStatus(status);
+        task.setDispensedDate(date);
+        return task;
+    }
+
+    private DailyTask projection(Long id, Long planTaskId, LocalDate date) {
+        DailyTask task = new DailyTask();
+        task.setId(id);
+        task.setUserId(USER_ID);
+        task.setTaskDate(date);
+        task.setPlanTaskId(planTaskId);
+        return task;
+    }
 
     private StudyPlan plan(String status, LocalDate deadline) {
         StudyPlan plan = new StudyPlan();
