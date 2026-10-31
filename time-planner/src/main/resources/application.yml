@@ -15,6 +15,7 @@ spring:
         options:
           model: deepseek-v4-flash               # 暂用 V4-Flash，后续切 V4-Pro（若调用报模型不存在，以控制台实际模型 ID 为准）
           temperature: 0.3                       # 计划生成要稳定不要发散
+          max-tokens: 8192                       # completion 上限：实测均值 ~11k、长尾 19k，8k 可截断 JSON 外垃圾同时不丢合法输出
       # 只用 chat，关闭其余模型装配：减少启动校验面，避免误用
       image:
         enabled: false
@@ -46,7 +47,7 @@ timeplanner:
   plan:
     generator: rule              # llm | rule —— 降级总开关（对应"关闭AI功能"NFR），默认 rule 保证离线闭环
     daily-cap-minutes: 300       # 单日学习负荷硬顶（分钟）
-    async-timeout-seconds: 60    # 生成超时
+    async-timeout-seconds: 90    # LLM 调用墙钟超时（CompletableFuture.orTimeout），超时即降级 RULE；需小于前端轮询上限 120s
     parse-retry: 2               # LLM 输出解析失败重试次数
 
 server:

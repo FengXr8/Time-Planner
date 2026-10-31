@@ -24,6 +24,7 @@ public class PlanVO {
     private String generator;
     private Integer currentVersion;
     private LocalDateTime createdAt;
+    private Boolean llmEnabled;   // 系统是否配置为 LLM 模式：true=在线(降级时显警告)，false=离线(中性提示)
 
     public static PlanVO from(StudyPlan p) {
         PlanVO vo = new PlanVO();
@@ -66,4 +67,6 @@ public class PlanVO {
     public void setCurrentVersion(Integer currentVersion) { this.currentVersion = currentVersion; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+    public Boolean getLlmEnabled() { return llmEnabled; }
+    public void setLlmEnabled(Boolean llmEnabled) { this.llmEnabled = llmEnabled; }
 }

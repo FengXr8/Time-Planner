@@ -12,6 +12,7 @@ import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
 
@@ -30,13 +31,16 @@ public class StudyPlanService {
     private final CategoryMapper categoryMapper;
     private final PlanGenerateService generateService;
     private final PlanTreeService treeService;
+    private final boolean llmEnabled;
 
     public StudyPlanService(StudyPlanMapper studyPlanMapper, CategoryMapper categoryMapper,
-                            PlanGenerateService generateService, PlanTreeService treeService) {
+                            PlanGenerateService generateService, PlanTreeService treeService,
+                            @Value("${timeplanner.plan.generator:rule}") String generator) {
         this.studyPlanMapper = studyPlanMapper;
         this.categoryMapper = categoryMapper;
         this.generateService = generateService;
         this.treeService = treeService;
+        this.llmEnabled = "llm".equalsIgnoreCase(generator);
     }
 
     /** 创建：落 GENERATING + 触发异步生成；线程池拒绝时同步置 FAILED */
@@ -71,11 +75,15 @@ public class StudyPlanService {
         return detail(userId, plan.getId());
     }
 
-    /** 我的计划列表（新建在前） */
+    /** 我的计划列表（新建在前，过滤 FAILED 避免僵尸记录堆积） */
     public List<PlanVO> list(Long userId) {
         return studyPlanMapper.selectList(new QueryWrapper<StudyPlan>()
-                        .eq("user_id", userId).orderByDesc("id"))
-                .stream().map(PlanVO::from).toList();
+                        .eq("user_id", userId).ne("status", StudyPlan.STATUS_FAILED).orderByDesc("id"))
+                .stream().map(p -> {
+                    PlanVO vo = PlanVO.from(p);
+                    vo.setLlmEnabled(llmEnabled);
+                    return vo;
+                }).toList();
     }
 
     /** 详情（轮询复用）：跨用户 404 语义 */
@@ -97,6 +105,7 @@ public class StudyPlanService {
         vo.setCurrentVersion(base.getCurrentVersion());
         vo.setCreatedAt(base.getCreatedAt());
         vo.setReferenceMaterial(plan.getReferenceMaterial());
+        vo.setLlmEnabled(llmEnabled);
 
         List<PlanTreeService.PhaseWithTasks> tree = treeService.loadTree(plan.getId(), plan.getCurrentVersion());
         vo.setPhases(tree.stream().map(pt -> {

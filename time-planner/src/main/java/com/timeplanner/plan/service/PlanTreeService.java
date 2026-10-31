@@ -46,8 +46,20 @@ public class PlanTreeService {
     /** 全量替换某版本的树：事务内删旧插新（供生成落库与 DRAFT 编辑共用） */
     @Transactional(rollbackFor = Exception.class)
     public void replaceTree(Long planId, Integer version, PlanSuggestion suggestion) {
-        phaseMapper.delete(new QueryWrapper<PlanPhase>().eq("plan_id", planId).eq("version", version));
-        taskMapper.delete(new QueryWrapper<PlanTask>().eq("plan_id", planId).eq("version", version));
+        // 先查主键再按 id 批量删除，避免 DELETE WHERE plan_id=? AND version=?
+        // 在空结果时仍对二级索引 idx_plan_version 加 gap lock，导致并发相邻 plan_id 死锁
+        List<Long> phaseIds = phaseMapper.selectObjs(new QueryWrapper<PlanPhase>()
+                        .select("id").eq("plan_id", planId).eq("version", version))
+                .stream().map(o -> ((Number) o).longValue()).toList();
+        if (!phaseIds.isEmpty()) {
+            phaseMapper.deleteBatchIds(phaseIds);
+        }
+        List<Long> taskIds = taskMapper.selectObjs(new QueryWrapper<PlanTask>()
+                        .select("id").eq("plan_id", planId).eq("version", version))
+                .stream().map(o -> ((Number) o).longValue()).toList();
+        if (!taskIds.isEmpty()) {
+            taskMapper.deleteBatchIds(taskIds);
+        }
         int seq = 1;
         for (PhaseSuggestion ps : suggestion.phases()) {
             PlanPhase phase = new PlanPhase();

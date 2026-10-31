@@ -17,6 +17,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
 /**
  * LLM 计划生成器（timeplanner.plan.generator=llm 时激活并 @Primary 顶替规则实现）
  * 三层防线中的 L1：BeanOutputConverter 解析失败重试 ≤ parseRetry 次，
@@ -33,14 +37,17 @@ public class LlmPlanGenerator implements PlanGenerator {
     private final PromptTemplateService promptService;
     private final LlmCallLogService logService;
     private final int parseRetry;
+    private final int timeoutSeconds;
 
     public LlmPlanGenerator(ChatClient.Builder builder, PromptTemplateService promptService,
                             LlmCallLogService logService,
-                            @Value("${timeplanner.plan.parse-retry:2}") int parseRetry) {
+                            @Value("${timeplanner.plan.parse-retry:2}") int parseRetry,
+                            @Value("${timeplanner.plan.async-timeout-seconds:90}") int timeoutSeconds) {
         this.chatClient = builder.build();
         this.promptService = promptService;
         this.logService = logService;
         this.parseRetry = parseRetry;
+        this.timeoutSeconds = timeoutSeconds;
     }
 
     @Override
@@ -68,7 +75,10 @@ public class LlmPlanGenerator implements PlanGenerator {
             Integer promptTokens = null;
             Integer completionTokens = null;
             try {
-                ChatResponse resp = chatClient.prompt().user(prompt).call().chatResponse();
+                ChatResponse resp = CompletableFuture
+                        .supplyAsync(() -> chatClient.prompt().user(prompt).call().chatResponse())
+                        .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                        .join();
                 int latency = (int) (System.currentTimeMillis() - t0);
                 content = resp.getResult().getOutput().getText();
                 Usage usage = resp.getMetadata().getUsage();
@@ -94,11 +104,19 @@ public class LlmPlanGenerator implements PlanGenerator {
                 }
             } catch (Exception callErr) {
                 int latency = (int) (System.currentTimeMillis() - t0);
+                // orTimeout 触发时 join() 抛 CompletionException(TimeoutException)，解包取真实原因
+                Throwable cause = callErr;
+                if (callErr instanceof java.util.concurrent.CompletionException && callErr.getCause() != null) {
+                    cause = callErr.getCause();
+                }
+                String errMsg = cause instanceof TimeoutException
+                        ? "调用超时（>" + timeoutSeconds + "s）"
+                        : cause.getMessage();
                 logService.record(ctx.userId(), ctx.planId(), tpl.getId(), ctx.scene(), attempt,
                         promptTokens, completionTokens, latency, content, false, null,
-                        "调用失败: " + callErr.getMessage());
+                        "调用失败: " + errMsg);
                 // 调用层异常（网络/鉴权/超时）重试无意义，直接抛出让上层 L3 降级
-                throw new RuntimeException("LLM 调用失败: " + callErr.getMessage(), callErr);
+                throw new RuntimeException("LLM 调用失败: " + errMsg, callErr);
             }
         }
         throw new RuntimeException("LLM 输出经 " + maxAttempts + " 次尝试仍无法解析: "

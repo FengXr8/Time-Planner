@@ -133,7 +133,7 @@ INSERT IGNORE INTO `prompt_template` (`code`, `version`, `scene`, `template_text
 - 参考资料/大纲要点（可能为空）：{referenceMaterial}
 
 ## 你的任务
-将目标拆解为循序渐进的阶段，并为每个阶段生成粒度适中的学习任务。任务总量受硬预算约束：全部任务的 estMinutes 之和不得超过 {budgetMinutes} 分钟。
+将目标拆解为循序渐进的阶段，并为每个阶段生成粒度适中的学习任务。任务总数不超过 60 个；任务总量受硬预算约束：全部任务的 estMinutes 之和不得超过 {budgetMinutes} 分钟。
 
 ## 领域约束（必须全部满足）
 1. 阶段数量 3~5 个，阶段间目标递进（如：基础巩固 → 强化训练 → 真题演练 → 考前冲刺）。
@@ -155,7 +155,7 @@ INSERT IGNORE INTO `prompt_template` (`code`, `version`, `scene`, `template_text
 - 参考资料/大纲要点（可能为空）：{referenceMaterial}
 
 ## 你的任务
-将目标拆解为循序渐进的阶段，并为每个阶段生成粒度适中的训练任务。任务总量受硬预算约束：全部任务的 estMinutes 之和不得超过 {budgetMinutes} 分钟。
+将目标拆解为循序渐进的阶段，并为每个阶段生成粒度适中的训练任务。任务总数不超过 60 个；任务总量受硬预算约束：全部任务的 estMinutes 之和不得超过 {budgetMinutes} 分钟。
 
 ## 领域约束（必须全部满足）
 1. 阶段数量 3~5 个，阶段间目标递进（如：入门认知 → 基本功训练 → 进阶内容 → 展示/应用准备）。
