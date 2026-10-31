@@ -3,18 +3,33 @@ package com.timeplanner.plan.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
  * DRAFT 状态全量替换编辑请求：防空树（≥1 阶段且每阶段 ≥1 任务，由 @NotEmpty 保证）
+ * deadline / weeklyHours 为可选字段：传入时同步更新计划主表（模块 E 联调补充）
  */
 public class PlanTreeUpdateRequest {
 
     @NotEmpty(message = "计划至少包含 1 个阶段")
     private List<@Valid Phase> phases;
 
+    /** 截止日期：不能早于今天（今天仍可下发） */
+    @FutureOrPresent(message = "截止日期不能早于今天")
+    private LocalDate deadline;
+
+    @DecimalMin(value = "0.5", message = "每周投入至少 0.5 小时")
+    @DecimalMax(value = "70", message = "每周投入不超过 70 小时")
+    private BigDecimal weeklyHours;
+
     public List<Phase> getPhases() { return phases; }
     public void setPhases(List<Phase> phases) { this.phases = phases; }
+    public LocalDate getDeadline() { return deadline; }
+    public void setDeadline(LocalDate deadline) { this.deadline = deadline; }
+    public BigDecimal getWeeklyHours() { return weeklyHours; }
+    public void setWeeklyHours(BigDecimal weeklyHours) { this.weeklyHours = weeklyHours; }
 
     public static class Phase {
         @NotBlank(message = "阶段名不能为空")

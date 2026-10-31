@@ -81,12 +81,18 @@ public class DispatchService {
      */
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO confirmAndDispatch(StudyPlan plan) {
+        return confirmAndDispatch(plan, null);
+    }
+
+    /** startFrom：TODAY / TOMORROW（null 走配置默认 start-offset-days） */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO confirmAndDispatch(StudyPlan plan, String startFrom) {
         StudyPlan locked = lock(plan);
         if (!StudyPlan.STATUS_DRAFT.equals(locked.getStatus())) {
             return existingResult(locked);
         }
         stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
-        return doDispatch(locked, false);
+        return doDispatch(locked, false, resolveFrom(startFrom));
     }
 
     /**
@@ -116,7 +122,7 @@ public class DispatchService {
     public DispatchResultVO resume(StudyPlan plan) {
         StudyPlan locked = lock(plan);
         stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
-        DispatchResultVO result = doDispatch(locked, true);
+        DispatchResultVO result = doDispatch(locked, true, resolveFrom(null));
         dailyTaskUpsertMapper.reviveReviewProjections(locked.getId());
         return result;
     }
@@ -168,6 +174,11 @@ public class DispatchService {
 
     /** 下发预览（dry-run，不写库）：同一套装填与复习算法，只返回日负荷与延期预判 */
     public DispatchPreviewVO preview(StudyPlan plan) {
+        return preview(plan, null);
+    }
+
+    /** startFrom：TODAY / TOMORROW（null 走配置默认），决定预览首日 */
+    public DispatchPreviewVO preview(StudyPlan plan, String startFrom) {
         LocalDate today = LocalDate.now();
         if (plan.getDeadline() == null || plan.getDeadline().isBefore(today)) {
             throw new BizException(1012, "截止日期已过，请先修改截止日期");
@@ -180,7 +191,7 @@ public class DispatchService {
         Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
         Function<LocalDate, Integer> budgetFn = date ->
                 Math.max(1, (int) Math.floor(capFn.apply(date) * newTaskRatio));
-        LocalDate from = today.plusDays(startOffsetDays);
+        LocalDate from = resolveFrom(startFrom);
         GreedyDispatcher.Outcome outcome =
                 dispatcher.dispatch(candidates, capFn, budgetFn, from, plan.getDeadline());
 
@@ -265,7 +276,7 @@ public class DispatchService {
     }
 
     /** confirm / resume 共用的下发主流程；resume 时额外复活被暂停逻辑删除的投影 */
-    private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode) {
+    private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode, LocalDate from) {
         LocalDate today = LocalDate.now();
         if (locked.getDeadline() == null || locked.getDeadline().isBefore(today)) {
             throw new BizException(1012, "截止日期已过，请先修改截止日期");
@@ -286,7 +297,6 @@ public class DispatchService {
             int budget = (int) Math.floor(capFn.apply(date) * newTaskRatio);
             return Math.max(1, budget);
         };
-        LocalDate from = today.plusDays(startOffsetDays);
 
         GreedyDispatcher.Outcome outcome =
                 dispatcher.dispatch(candidates, capFn, budgetFn, from, locked.getDeadline());
@@ -301,6 +311,14 @@ public class DispatchService {
                 outcome.soloCount(), reviews.size(), outcome.delayed().size());
 
         return buildResult(outcome, reviews);
+    }
+
+    /** startFrom → 装填首日；null 或 TOMORROW 走配置 start-offset-days，TODAY 表示从今天开始 */
+    private LocalDate resolveFrom(String startFrom) {
+        if ("TODAY".equalsIgnoreCase(startFrom)) {
+            return LocalDate.now();
+        }
+        return LocalDate.now().plusDays(startOffsetDays);
     }
 
     private StudyPlan lock(StudyPlan plan) {

@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 学习计划接口（模块 D / FR-D1~D3）
@@ -60,12 +61,14 @@ public class StudyPlanController {
         return Result.ok(studyPlanService.updateTree(userId, id, req));
     }
 
-    /** 确认并下发：DRAFT → CONFIRMED；重复确认幂等返回 isNew=false */
+    /** 确认并下发：DRAFT → CONFIRMED；重复确认幂等返回 isNew=false；startFrom 可选 TODAY/TOMORROW */
     @PostMapping("/{id}/confirm")
     @RequirePermission("plan:edit")
     public Result<DispatchResultVO> confirm(@RequestAttribute("currentUserId") Long userId,
-                                            @PathVariable Long id) {
-        return Result.ok(studyPlanService.confirm(userId, id));
+                                            @PathVariable Long id,
+                                            @RequestBody(required = false) Map<String, String> body) {
+        String startFrom = body != null ? body.get("startFrom") : null;
+        return Result.ok(studyPlanService.confirm(userId, id, startFrom));
     }
 
     /** 进度统计：模块 F 前置数据源 */
@@ -76,12 +79,14 @@ public class StudyPlanController {
         return Result.ok(studyPlanService.progress(userId, id));
     }
 
-    /** 下发预览：只算不写，返回按周分组的日负荷与延期预判 */
+    /** 下发预览：只算不写，返回按周分组的日负荷与延期预判；startFrom 可选 TODAY/TOMORROW */
     @GetMapping("/{id}/dispatch-preview")
     @RequirePermission("plan:view")
-    public Result<DispatchPreviewVO> dispatchPreview(@RequestAttribute("currentUserId") Long userId,
-                                                     @PathVariable Long id) {
-        return Result.ok(studyPlanService.preview(userId, id));
+    public Result<DispatchPreviewVO> dispatchPreview(
+            @RequestAttribute("currentUserId") Long userId,
+            @PathVariable Long id,
+            @RequestParam(value = "startFrom", defaultValue = "TOMORROW") String startFrom) {
+        return Result.ok(studyPlanService.preview(userId, id, startFrom));
     }
 
     /** 暂停：CONFIRMED → PAUSED（逻辑删除明天及以后的投影） */

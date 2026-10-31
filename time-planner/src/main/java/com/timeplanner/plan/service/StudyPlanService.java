@@ -151,7 +151,28 @@ public class StudyPlanService {
                         .toList()))
                 .toList());
         treeService.replaceTree(plan.getId(), plan.getCurrentVersion(), suggestion);
+        saveMetaIfChanged(plan, req);
         return detail(userId, id);
+    }
+
+    /** 参数编辑：deadline / weeklyHours 仅在显式传入且与当前值不同时更新主表 */
+    private void saveMetaIfChanged(StudyPlan plan, PlanTreeUpdateRequest req) {
+        boolean metaChanged = false;
+        StudyPlan meta = new StudyPlan();
+        meta.setId(plan.getId());
+        if (req.getDeadline() != null && !req.getDeadline().equals(plan.getDeadline())) {
+            meta.setDeadline(req.getDeadline());
+            metaChanged = true;
+        }
+        if (req.getWeeklyHours() != null
+                && (plan.getWeeklyHours() == null
+                || req.getWeeklyHours().compareTo(plan.getWeeklyHours()) != 0)) {
+            meta.setWeeklyHours(req.getWeeklyHours());
+            metaChanged = true;
+        }
+        if (metaChanged) {
+            studyPlanMapper.updateById(meta);
+        }
     }
 
     /**
@@ -160,8 +181,14 @@ public class StudyPlanService {
      */
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO confirm(Long userId, Long id) {
+        return confirm(userId, id, null);
+    }
+
+    /** startFrom：TODAY / TOMORROW（null 走配置默认），用于选择下发起始日 */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO confirm(Long userId, Long id, String startFrom) {
         StudyPlan plan = getOwned(userId, id);
-        return dispatchService.confirmAndDispatch(plan);
+        return dispatchService.confirmAndDispatch(plan, startFrom);
     }
 
     /** 暂停：CONFIRMED → PAUSED，明天及以后的计划投影逻辑删除 */
@@ -190,6 +217,11 @@ public class StudyPlanService {
     /** 下发预览（只算不写） */
     public DispatchPreviewVO preview(Long userId, Long id) {
         return dispatchService.preview(getOwned(userId, id));
+    }
+
+    /** 下发预览（指定起始日 TODAY / TOMORROW） */
+    public DispatchPreviewVO preview(Long userId, Long id, String startFrom) {
+        return dispatchService.preview(getOwned(userId, id), startFrom);
     }
 
     private StudyPlan getOwned(Long userId, Long id) {

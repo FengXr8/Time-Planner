@@ -225,6 +225,35 @@ class DispatchServiceTest {
     }
 
     @Test
+    @DisplayName("起始日 TODAY：下发首日落在今天")
+    void confirmStartsToday() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(plan);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1))));
+
+        DispatchResultVO result = service.confirmAndDispatch(plan, "TODAY");
+
+        assertThat(result.firstDate()).isEqualTo(today);
+    }
+
+    @Test
+    @DisplayName("预览起始日：TODAY 首日为今天，默认明天")
+    void previewStartFromDiffers() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1))));
+
+        DispatchPreviewVO todayPreview = service.preview(plan, "TODAY");
+        DispatchPreviewVO tomorrowPreview = service.preview(plan, "TOMORROW");
+
+        assertThat(todayPreview.days().get(0).date()).isEqualTo(today);
+        assertThat(tomorrowPreview.days().get(0).date()).isEqualTo(today.plusDays(1));
+    }
+
+    @Test
     @DisplayName("V13 CONFIRMED 直接完成：置 COMPLETED，不动任何投影")
     void completeOnlyAdvancesStatus() {
         StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
