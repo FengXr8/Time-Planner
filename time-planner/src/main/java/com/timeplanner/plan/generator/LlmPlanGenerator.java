@@ -16,7 +16,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientResponseException;
 
+import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -38,16 +40,19 @@ public class LlmPlanGenerator implements PlanGenerator {
     private final LlmCallLogService logService;
     private final int parseRetry;
     private final int timeoutSeconds;
+    private final int callRetry;
 
     public LlmPlanGenerator(ChatClient.Builder builder, PromptTemplateService promptService,
                             LlmCallLogService logService,
                             @Value("${timeplanner.plan.parse-retry:2}") int parseRetry,
-                            @Value("${timeplanner.plan.async-timeout-seconds:90}") int timeoutSeconds) {
+                            @Value("${timeplanner.plan.async-timeout-seconds:90}") int timeoutSeconds,
+                            @Value("${timeplanner.plan.call-retry:2}") int callRetry) {
         this.chatClient = builder.build();
         this.promptService = promptService;
         this.logService = logService;
         this.parseRetry = parseRetry;
         this.timeoutSeconds = timeoutSeconds;
+        this.callRetry = callRetry;
     }
 
     @Override
@@ -75,10 +80,9 @@ public class LlmPlanGenerator implements PlanGenerator {
             Integer promptTokens = null;
             Integer completionTokens = null;
             try {
-                ChatResponse resp = CompletableFuture
-                        .supplyAsync(() -> chatClient.prompt().user(prompt).call().chatResponse())
-                        .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                        .join();
+                // callWithRetry 内部处理临时性错误（429/超时/5xx/网络异常）的退避重试，
+                // 非临时性错误（401/402/404）或重试耗尽则抛出，交上层 L3 降级
+                ChatResponse resp = callWithRetry(ctx, tpl, attempt, prompt);
                 int latency = (int) (System.currentTimeMillis() - t0);
                 content = resp.getResult().getOutput().getText();
                 Usage usage = resp.getMetadata().getUsage();
@@ -104,22 +108,84 @@ public class LlmPlanGenerator implements PlanGenerator {
                 }
             } catch (Exception callErr) {
                 int latency = (int) (System.currentTimeMillis() - t0);
-                // orTimeout 触发时 join() 抛 CompletionException(TimeoutException)，解包取真实原因
-                Throwable cause = callErr;
-                if (callErr instanceof java.util.concurrent.CompletionException && callErr.getCause() != null) {
-                    cause = callErr.getCause();
-                }
+                Throwable cause = unwrap(callErr);
                 String errMsg = cause instanceof TimeoutException
                         ? "调用超时（>" + timeoutSeconds + "s）"
                         : cause.getMessage();
                 logService.record(ctx.userId(), ctx.planId(), tpl.getId(), ctx.scene(), attempt,
                         promptTokens, completionTokens, latency, content, false, null,
                         "调用失败: " + errMsg);
-                // 调用层异常（网络/鉴权/超时）重试无意义，直接抛出让上层 L3 降级
+                // callWithRetry 已耗尽临时性重试或错误非临时性，直接抛出让上层 L3 降级
                 throw new RuntimeException("LLM 调用失败: " + errMsg, callErr);
             }
         }
         throw new RuntimeException("LLM 输出经 " + maxAttempts + " 次尝试仍无法解析: "
                 + (lastError == null ? "unknown" : lastError.getMessage()), lastError);
+    }
+
+    /**
+     * 带临时性错误退避重试的 LLM 调用。
+     * 429（限流）、超时、5xx、网络异常 → 指数退避重试；401/402/404 等非临时性错误立即抛出。
+     * 每次失败均留痕 llm_call_log，重试耗尽后抛出交上层 L3 降级。
+     */
+    private ChatResponse callWithRetry(PlanContext ctx, PromptTemplate tpl, int attempt, String prompt) {
+        Exception lastCallErr = null;
+        for (int cr = 0; cr <= callRetry; cr++) {
+            try {
+                final String currentPrompt = prompt;
+                return CompletableFuture
+                        .supplyAsync(() -> chatClient.prompt().user(currentPrompt).call().chatResponse())
+                        .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                        .join();
+            } catch (Exception e) {
+                lastCallErr = e;
+                Throwable cause = unwrap(e);
+                // 非临时性错误（401/402/404 等）或最后一次重试 → 抛出
+                if (!isTransient(cause) || cr == callRetry) {
+                    throw e;
+                }
+                long backoff = (long) Math.pow(2, cr + 1) * 1000L; // 2s, 4s
+                String errMsg = cause instanceof TimeoutException
+                        ? "调用超时（>" + timeoutSeconds + "s）"
+                        : cause.getMessage();
+                log.warn("[LlmPlan] planId={} 临时性错误，{}ms 退避后重试({}/{}): {}",
+                        ctx.planId(), backoff, cr + 1, callRetry, errMsg);
+                logService.record(ctx.userId(), ctx.planId(), tpl.getId(), ctx.scene(), attempt,
+                        null, null, 0, null, false, null,
+                        "调用失败(退避重试" + (cr + 1) + "): " + errMsg);
+                try {
+                    Thread.sleep(backoff);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+        throw new RuntimeException("LLM 调用失败(临时性错误重试耗尽)", lastCallErr);
+    }
+
+    /** 解包 CompletionException，返回真实异常 */
+    private static Throwable unwrap(Throwable t) {
+        Throwable c = t;
+        while (c instanceof java.util.concurrent.CompletionException && c.getCause() != null) {
+            c = c.getCause();
+        }
+        return c;
+    }
+
+    /** 判断是否为临时性错误（可退避重试）：429/5xx/超时/网络异常 */
+    private static boolean isTransient(Throwable t) {
+        if (t instanceof TimeoutException) return true;
+        if (t instanceof IOException) return true;
+        // 遍历 cause 链查找带状态码的 HTTP 异常
+        Throwable c = t;
+        while (c != null) {
+            if (c instanceof RestClientResponseException rce) {
+                int sc = rce.getStatusCode().value();
+                return sc == 429 || sc >= 500;
+            }
+            c = c.getCause();
+        }
+        return false;
     }
 }

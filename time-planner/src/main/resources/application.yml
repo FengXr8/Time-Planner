@@ -48,7 +48,8 @@ timeplanner:
     generator: rule              # llm | rule —— 降级总开关（对应"关闭AI功能"NFR），默认 rule 保证离线闭环
     daily-cap-minutes: 300       # 单日学习负荷硬顶（分钟）
     async-timeout-seconds: 90    # LLM 调用墙钟超时（CompletableFuture.orTimeout），超时即降级 RULE；需小于前端轮询上限 120s
-    parse-retry: 2               # LLM 输出解析失败重试次数
+    parse-retry: 2               # LLM 输出解析失败重试次数（self-correction）
+    call-retry: 2                # LLM 调用临时性错误（429/超时/5xx）退避重试次数，非临时性错误（401/402）不重试
 
 server:
   port: 8080

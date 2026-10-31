@@ -86,8 +86,9 @@ class LlmBatchRunnerTest {
             }
         }
 
-        // 轮询所有计划至终态（DRAFT / FAILED），总上限 600s
-        long deadline = System.currentTimeMillis() + 600_000L;
+        // 轮询所有计划至终态（DRAFT / FAILED），总上限 900s
+        // 墙钟 90s × 线程池 max4 并发，30 用例最坏 ≈ 675s+，留余量到 900s 避免提前截断出假数据
+        long deadline = System.currentTimeMillis() + 900_000L;
         boolean allDone;
         do {
             allDone = true;
