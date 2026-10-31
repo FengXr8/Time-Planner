@@ -13,7 +13,7 @@ spring:
       api-key: ${DEEPSEEK_API_KEY:placeholder-not-configured}   # 环境变量注入，禁止入库入 git；占位符仅通过启动期非空校验，RULE 模式不会发请求
       chat:
         options:
-          model: deepseek-flash                  # 官方当前模型名（旧名 deepseek-v4-flash 已下线但仍路由至此，按 Flash 价计费）
+          model: deepseek-chat                   # 非 thinking 模式（官方映射 deepseek-v4-flash 非思考态）；thinking 会污染 content 致 JSON 解析失败
           temperature: 0.3                       # 计划生成要稳定不要发散
           max-tokens: 8192                       # completion 上限：实测均值 ~11k、长尾 19k，8k 可截断 JSON 外垃圾同时不丢合法输出
       # 只用 chat，关闭其余模型装配：减少启动校验面，避免误用

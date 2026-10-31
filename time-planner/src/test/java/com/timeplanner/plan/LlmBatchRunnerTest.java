@@ -105,15 +105,34 @@ class LlmBatchRunnerTest {
         } while (!allDone && System.currentTimeMillis() < deadline);
 
         // ---- 统计 ----
-        // L1：一次解析成功率 = 首调（retry_count=0）即 parse_success=1 的记录数 / 30
+        // 口径说明：callWithRetry 的退避重试会以 retryCount=0 落一条 parseSuccess=0 的记录，
+        // 若按 "retryCount==0" 直接统计，退避记录会混入"一次解析成功率"分母拉低指标。
+        // 故改为按 planId 去重：每个计划取 retryCount 最小的一条作为"首发"，判断其是否成功。
         List<LlmCallLog> logs = logMapper.selectList(new QueryWrapper<LlmCallLog>().gt("id", baseId));
-        long firstAttempts = logs.stream().filter(l -> l.getRetryCount() == 0).count();
-        long firstSuccess = logs.stream()
-                .filter(l -> l.getRetryCount() == 0 && Integer.valueOf(1).equals(l.getParseSuccess())).count();
+
+        // 按 planId 分组，取每组 retryCount 最小的记录作为该计划的"首发尝试"
+        // 排除退避重试的中间记录（errorMsg 以"调用失败(退避重试"开头），它们不是真正的首发
+        java.util.Map<Long, LlmCallLog> firstByPlan = new java.util.LinkedHashMap<>();
+        for (LlmCallLog l : logs) {
+            if (l.getPlanId() == null) continue;
+            if (l.getErrorMsg() != null && l.getErrorMsg().startsWith("调用失败(退避重试")) continue;
+            LlmCallLog prev = firstByPlan.get(l.getPlanId());
+            if (prev == null || l.getRetryCount() < prev.getRetryCount()) {
+                firstByPlan.put(l.getPlanId(), l);
+            }
+        }
+        long firstAttempts = firstByPlan.size();
+        long firstSuccess = firstByPlan.values().stream()
+                .filter(l -> Integer.valueOf(1).equals(l.getParseSuccess())).count();
 
         // L1+重试：LLM 路径最终解析成功（含重试）的计划数（RULE_FALLBACK 不算 LLM 解析成功）
+        // 同样按 planId 去重：该计划存在任一 parseSuccess=1 的 LLM 记录即视为解析成功
         long llmParseOk = logs.stream()
-                .filter(l -> Integer.valueOf(1).equals(l.getParseSuccess())).count();
+                .filter(l -> Integer.valueOf(1).equals(l.getParseSuccess()))
+                .map(LlmCallLog::getPlanId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .count();
 
         // 终态：DRAFT = 可用（LLM 或 RULE 兜底），FAILED = 彻底失败
         long draft = 0, failed = 0, ruleFallback = 0;

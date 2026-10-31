@@ -25,7 +25,7 @@ class LlmSmokeTest {
     @Test
     void helloDeepSeek() {
         OpenAiChatOptions options = OpenAiChatOptions.builder()
-                .model("deepseek-v4-flash")
+                .model("deepseek-chat")
                 .temperature(0.1)
                 .maxTokens(64)
                 .build();
