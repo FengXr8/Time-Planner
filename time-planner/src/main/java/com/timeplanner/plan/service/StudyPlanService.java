@@ -8,6 +8,8 @@ import com.timeplanner.plan.dto.*;
 import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
 import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
+import com.timeplanner.plan.dispatch.DispatchService;
+import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.slf4j.Logger;
@@ -15,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -31,15 +34,18 @@ public class StudyPlanService {
     private final CategoryMapper categoryMapper;
     private final PlanGenerateService generateService;
     private final PlanTreeService treeService;
+    private final DispatchService dispatchService;
     private final boolean llmEnabled;
 
     public StudyPlanService(StudyPlanMapper studyPlanMapper, CategoryMapper categoryMapper,
                             PlanGenerateService generateService, PlanTreeService treeService,
+                            DispatchService dispatchService,
                             @Value("${timeplanner.plan.generator:rule}") String generator) {
         this.studyPlanMapper = studyPlanMapper;
         this.categoryMapper = categoryMapper;
         this.generateService = generateService;
         this.treeService = treeService;
+        this.dispatchService = dispatchService;
         this.llmEnabled = "llm".equalsIgnoreCase(generator);
     }
 
@@ -144,6 +150,16 @@ public class StudyPlanService {
                 .toList());
         treeService.replaceTree(plan.getId(), plan.getCurrentVersion(), suggestion);
         return detail(userId, id);
+    }
+
+    /**
+     * 确认计划并下发（模块 E）：DRAFT → CONFIRMED + 装填到日
+     * 行锁与幂等静默返回在 DispatchService 内（同一事务）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO confirm(Long userId, Long id) {
+        StudyPlan plan = getOwned(userId, id);
+        return dispatchService.confirmAndDispatch(plan);
     }
 
     private StudyPlan getOwned(Long userId, Long id) {

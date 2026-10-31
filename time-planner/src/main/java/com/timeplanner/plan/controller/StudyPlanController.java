@@ -6,6 +6,7 @@ import com.timeplanner.plan.dto.PlanCreateRequest;
 import com.timeplanner.plan.dto.PlanDetailVO;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
+import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.service.StudyPlanService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
@@ -55,5 +56,13 @@ public class StudyPlanController {
                                            @PathVariable Long id,
                                            @Valid @RequestBody PlanTreeUpdateRequest req) {
         return Result.ok(studyPlanService.updateTree(userId, id, req));
+    }
+
+    /** 确认并下发：DRAFT → CONFIRMED；重复确认幂等返回 isNew=false */
+    @PostMapping("/{id}/confirm")
+    @RequirePermission("plan:edit")
+    public Result<DispatchResultVO> confirm(@RequestAttribute("currentUserId") Long userId,
+                                            @PathVariable Long id) {
+        return Result.ok(studyPlanService.confirm(userId, id));
     }
 }

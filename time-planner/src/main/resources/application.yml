@@ -50,6 +50,12 @@ timeplanner:
     async-timeout-seconds: 90    # LLM 调用墙钟超时（CompletableFuture.orTimeout），超时即降级 RULE；需小于前端轮询上限 120s
     parse-retry: 2               # LLM 输出解析失败重试次数（self-correction）
     call-retry: 2                # LLM 调用临时性错误（429/超时/5xx）退避重试次数，非临时性错误（401/402）不重试
+    dispatch:
+      start-offset-days: 1       # 从明天开始装填（0=今天，仅测试用）
+      new-task-ratio: 0.8        # 新学任务占日容量比例，余下 20% 留给复习
+      review-cap-ratio: 1.2      # 复习任务超出容量 20% 才顺延
+      review-shift-max-days: 2   # 复习任务最多顺延几天
+      subject-repeat-days: 3     # 同科目间隔软约束（超标只记日志，不重排）
 
 server:
   port: 8080
