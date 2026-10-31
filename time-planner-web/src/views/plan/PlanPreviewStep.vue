@@ -71,7 +71,8 @@
         <el-button size="small" @click="addPhase">+ 添加阶段</el-button>
         <div>
           <el-button @click="$emit('back')">返回列表</el-button>
-          <el-button type="primary" :loading="saving" @click="save">保存修改</el-button>
+          <el-button type="primary" plain :loading="saving" @click="save">保存修改</el-button>
+          <el-button type="primary" :loading="dispatching" @click="confirmAndDispatch">确认并下发</el-button>
         </div>
       </div>
     </el-card>
@@ -80,14 +81,15 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { updatePlanTree } from '../../api/plan'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { confirmPlan, updatePlanTree } from '../../api/plan'
 
 const props = defineProps({ plan: { type: Object, required: true } })
-const emit = defineEmits(['saved', 'back'])
+const emit = defineEmits(['saved', 'back', 'dispatched'])
 
 const activeNames = ref([0])
 const saving = ref(false)
+const dispatching = ref(false)
 // 深拷贝为可编辑草稿，不直接改 props
 const draft = reactive({
   phases: (props.plan.phases || []).map(p => ({
@@ -123,20 +125,25 @@ const removePhase = pi => {
   draft.phases.splice(pi, 1)
 }
 
-const save = async () => {
-  // 前端先拦一道空标题（后端仍有硬校验）
+/** 前端先拦一道空标题/空阶段（后端仍有硬校验） */
+const validateDraft = () => {
   for (const p of draft.phases) {
     for (const t of p.tasks) {
       if (!t.title || !t.title.trim()) {
         ElMessage.warning('存在空标题任务，请补全或删除')
-        return
+        return false
       }
     }
     if (p.tasks.length === 0) {
       ElMessage.warning('每个阶段至少保留 1 个任务')
-      return
+      return false
     }
   }
+  return true
+}
+
+const save = async () => {
+  if (!validateDraft()) return
   saving.value = true
   try {
     await updatePlanTree(props.plan.id, { phases: draft.phases })
@@ -144,6 +151,31 @@ const save = async () => {
     emit('saved')
   } finally {
     saving.value = false
+  }
+}
+
+/** 确认并下发：先保存编辑内容，再确认生成每日清单与复习任务 */
+const confirmAndDispatch = async () => {
+  if (!validateDraft()) return
+  try {
+    await ElMessageBox.confirm(
+      '确认后将立即生成每日清单与复习任务；截止日前装不下的任务会标记为延期。是否继续？',
+      '确认下发',
+      { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '再想想' }
+    )
+  } catch {
+    return
+  }
+  dispatching.value = true
+  try {
+    const plan = await updatePlanTree(props.plan.id, { phases: draft.phases })
+    const result = await confirmPlan(props.plan.id)
+    ElMessage.success(`已下发 ${result.dispensedCount} 条任务`)
+    emit('dispatched', { plan, result })
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    dispatching.value = false
   }
 }
 </script>

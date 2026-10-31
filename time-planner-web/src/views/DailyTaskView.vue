@@ -179,6 +179,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listDailyTasks,
@@ -208,7 +209,13 @@ const todayStr = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-const date = ref(todayStr())
+/** 支持从下发结果页跳转：/daily-task?date=yyyy-MM-dd，非法或缺失回退今天 */
+const resolveInitialDate = () => {
+  const query = useRoute().query.date
+  return typeof query === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query) ? query : todayStr()
+}
+
+const date = ref(resolveInitialDate())
 const list = ref([])
 const stats = ref({ todayStats: {}, currentStreak: 0, history: [] })
 const loading = ref(false)

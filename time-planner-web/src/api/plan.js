@@ -11,3 +11,15 @@ export const getPlan = id => request.get(`/plans/${id}`)
 
 /** DRAFT 状态全量替换编辑（阶段任务树） */
 export const updatePlanTree = (id, data) => request.put(`/plans/${id}`, data)
+
+/** 确认并下发：DRAFT → CONFIRMED，返回下发结果；重复点击幂等返回 isNew=false */
+export const confirmPlan = id => request.post(`/plans/${id}/confirm`, null, { timeout: 30000 })
+
+/** 暂停：CONFIRMED → PAUSED（明天及以后的清单项逻辑删除） */
+export const pausePlan = id => request.post(`/plans/${id}/pause`)
+
+/** 恢复：PAUSED → CONFIRMED（复活清单项并重新装填剩余任务） */
+export const resumePlan = id => request.post(`/plans/${id}/resume`, null, { timeout: 30000 })
+
+/** 完成：CONFIRMED/PAUSED → COMPLETED */
+export const completePlan = id => request.post(`/plans/${id}/complete`)
