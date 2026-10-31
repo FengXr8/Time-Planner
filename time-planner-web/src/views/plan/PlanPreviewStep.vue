@@ -9,13 +9,21 @@
       <template #header>
         <div class="header">
           <span>{{ plan.title }}</span>
-          <div>
-            <el-tag size="small" style="margin-right: 8px">{{ plan.goalType === 'EXAM' ? '应试' : '技能' }}</el-tag>
-            <el-tag size="small" type="info">截止 {{ plan.deadline }}</el-tag>
-            <el-tag size="small" type="info" style="margin-left: 8px">每周 {{ plan.weeklyHours }}h</el-tag>
-          </div>
+          <el-tag size="small">{{ plan.goalType === 'EXAM' ? '应试' : '技能' }}</el-tag>
         </div>
       </template>
+
+      <!-- 计划参数：截止日期与每周投入可就地修改，保存后重新预览 -->
+      <div class="meta-edit">
+        <span class="meta-label">截止日期</span>
+        <el-date-picker v-model="meta.deadline" type="date" value-format="YYYY-MM-DD" size="small"
+                        :disabled-date="isPastDate" style="width: 150px" />
+        <span class="meta-label">每周可投入</span>
+        <el-input-number v-model="meta.weeklyHours" :min="0.5" :max="70" :step="0.5" size="small"
+                         controls-position="right" style="width: 120px" />
+        <span class="unit">小时</span>
+        <el-button size="small" type="primary" plain :loading="savingMeta" @click="saveMeta">保存参数</el-button>
+      </div>
 
       <el-collapse v-model="activeNames">
         <el-collapse-item v-for="(phase, pi) in draft.phases" :key="pi" :name="pi">
@@ -81,42 +89,69 @@
     <el-dialog v-model="previewDialog" title="下发预览" width="640px">
       <div v-loading="previewLoading" style="min-height: 120px">
         <template v-if="preview">
+          <div class="start-from">
+            <span>起始日：</span>
+            <el-radio-group v-model="startFrom" size="small" @change="refreshPreview">
+              <el-radio-button value="TOMORROW">明天</el-radio-button>
+              <el-radio-button value="TODAY">今天</el-radio-button>
+            </el-radio-group>
+          </div>
+
           <el-alert v-if="preview.overDeadline" type="error" show-icon :closable="false"
                     :title="`任务总时长超过截止日前的总容量（每日约 ${preview.capPerDay} 分钟），部分任务将延期`"
                     style="margin-bottom: 8px" />
           <el-alert v-if="preview.capacityWarning" type="warning" show-icon :closable="false"
                     :title="preview.capacityWarning" style="margin-bottom: 8px" />
+          <el-alert v-if="capBelowMin" type="error" show-icon :closable="false" style="margin-bottom: 8px"
+                    title="日均容量低于单任务时长（30 分钟），部分任务将独占一天。建议提高每周投入或延长截止日期。" />
+
           <div class="preview-summary">
-            <span>每日容量 <b>{{ preview.capPerDay }}</b> 分钟（新学预算 {{ preview.budgetPerDay }} 分钟）</span>
+            <span>{{ capacityText }}</span>
             <span>预计延期 <b class="warn">{{ preview.predictedDelayedCount }}</b> 条</span>
             <span>空日独占 <b>{{ preview.predictedSoloCount }}</b> 条</span>
+          </div>
+          <div v-if="capBelowMin" class="adjust-row">
+            <el-button size="small" type="warning" plain @click="goAdjust">去调整参数</el-button>
           </div>
           <LoadHeatBar :days="preview.days" />
         </template>
       </div>
       <template #footer>
         <el-button @click="previewDialog = false">再想想</el-button>
-        <el-button type="primary" :loading="dispatching" :disabled="previewLoading" @click="doConfirm">确认下发</el-button>
+        <el-button type="primary" :loading="dispatching" :disabled="previewLoading || !preview" @click="doConfirm">确认下发</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { confirmPlan, getDispatchPreview, updatePlanTree } from '../../api/plan'
 import LoadHeatBar from './LoadHeatBar.vue'
 
-const props = defineProps({ plan: { type: Object, required: true } })
+const props = defineProps({
+  plan: { type: Object, required: true },
+  /** 从列表「确认下发」进入时自动打开预览弹窗 */
+  autoConfirm: { type: Boolean, default: false }
+})
 const emit = defineEmits(['saved', 'back', 'dispatched'])
 
 const activeNames = ref([0])
 const saving = ref(false)
+const savingMeta = ref(false)
 const dispatching = ref(false)
 const previewDialog = ref(false)
 const previewLoading = ref(false)
 const preview = ref(null)
+const startFrom = ref('TOMORROW')
+
+// 计划参数：可编辑，保存时随任务树一起提交
+const meta = reactive({
+  deadline: props.plan.deadline || '',
+  weeklyHours: Number(props.plan.weeklyHours ?? 10)
+})
+
 // 深拷贝为可编辑草稿，不直接改 props
 const draft = reactive({
   phases: (props.plan.phases || []).map(p => ({
@@ -129,6 +164,19 @@ const draft = reactive({
 })
 
 const phaseSum = phase => phase.tasks.reduce((s, t) => s + (t.estMinutes || 0), 0)
+
+const isPastDate = d => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return d.getTime() < today.getTime()
+}
+
+const capBelowMin = computed(() => !!preview.value && preview.value.capPerDay < 30)
+
+const capacityText = computed(() => {
+  if (!preview.value) return ''
+  return `每周 ${meta.weeklyHours}h → 日均约 ${preview.value.capPerDay} 分钟（新学预算 ${preview.value.budgetPerDay} 分钟）`
+})
 
 const addTask = phase => {
   phase.tasks.push({
@@ -169,11 +217,25 @@ const validateDraft = () => {
   return true
 }
 
+const validateMeta = () => {
+  if (!meta.deadline) {
+    ElMessage.warning('请填写截止日期')
+    return false
+  }
+  return true
+}
+
+const buildPayload = () => ({
+  phases: draft.phases,
+  deadline: meta.deadline,
+  weeklyHours: meta.weeklyHours
+})
+
 const save = async () => {
   if (!validateDraft()) return
   saving.value = true
   try {
-    await updatePlanTree(props.plan.id, { phases: draft.phases })
+    await updatePlanTree(props.plan.id, buildPayload())
     ElMessage.success('已保存')
     emit('saved')
   } finally {
@@ -181,15 +243,28 @@ const save = async () => {
   }
 }
 
-/** 确认并下发第一步：先保存编辑内容，再拉取下发热力预览 */
-const openPreview = async () => {
-  if (!validateDraft()) return
-  preview.value = null
-  previewDialog.value = true
+/** 仅保存计划参数（不离开页面），对话框打开时同步刷新预览 */
+const saveMeta = async () => {
+  if (!validateDraft() || !validateMeta()) return
+  savingMeta.value = true
+  try {
+    const updated = await updatePlanTree(props.plan.id, buildPayload())
+    meta.deadline = updated.deadline
+    meta.weeklyHours = Number(updated.weeklyHours ?? meta.weeklyHours)
+    ElMessage.success('计划参数已保存')
+    if (previewDialog.value) {
+      await fetchPreview()
+    }
+  } finally {
+    savingMeta.value = false
+  }
+}
+
+/** 拉取预览（dry-run），startFrom 决定首日 */
+const fetchPreview = async () => {
   previewLoading.value = true
   try {
-    await updatePlanTree(props.plan.id, { phases: draft.phases })
-    preview.value = await getDispatchPreview(props.plan.id)
+    preview.value = await getDispatchPreview(props.plan.id, startFrom.value)
   } catch {
     previewDialog.value = false
   } finally {
@@ -197,12 +272,37 @@ const openPreview = async () => {
   }
 }
 
-/** 二次确认：生成每日清单与复习任务，进入结果页 */
+/** 切换起始日：清空旧数据后重算 */
+const refreshPreview = async () => {
+  preview.value = null
+  await fetchPreview()
+}
+
+/** 确认并下发第一步：先保存编辑内容与参数，再拉取下发热力预览 */
+const openPreview = async () => {
+  if (!validateDraft() || !validateMeta()) return
+  preview.value = null
+  previewDialog.value = true
+  try {
+    await updatePlanTree(props.plan.id, buildPayload())
+    await fetchPreview()
+  } catch {
+    previewDialog.value = false
+  }
+}
+
+/** 容量过低时收起弹窗，引导用户修改上方参数 */
+const goAdjust = () => {
+  previewDialog.value = false
+  ElMessage.info('请在上方「计划参数」调整截止日期或每周可投入，保存后再次预览')
+}
+
+/** 二次确认：按所选起始日生成每日清单与复习任务，进入结果页 */
 const doConfirm = async () => {
   dispatching.value = true
   try {
-    const plan = await updatePlanTree(props.plan.id, { phases: draft.phases })
-    const result = await confirmPlan(props.plan.id)
+    const plan = await updatePlanTree(props.plan.id, buildPayload())
+    const result = await confirmPlan(props.plan.id, startFrom.value)
     previewDialog.value = false
     ElMessage.success(`已下发 ${result.dispensedCount} 条任务`)
     emit('dispatched', { plan, result })
@@ -212,15 +312,36 @@ const doConfirm = async () => {
     dispatching.value = false
   }
 }
+
+onMounted(() => {
+  if (props.autoConfirm) {
+    openPreview()
+  }
+})
 </script>
 
 <style scoped>
 .header { display: flex; justify-content: space-between; align-items: center; }
+.meta-edit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: #f5f7fa;
+  font-size: 13px;
+  color: #606266;
+}
+.meta-label { color: #909399; }
+.unit { color: #909399; }
 .phase-title { display: flex; align-items: center; gap: 12px; width: 100%; }
 .phase-goal { color: #909399; font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phase-sum { color: #606266; font-size: 13px; margin-right: 12px; }
 .phase-actions { margin-top: 8px; }
 .footer { display: flex; justify-content: space-between; margin-top: 16px; }
-.preview-summary { display: flex; gap: 18px; font-size: 13px; color: #606266; margin-bottom: 10px; }
+.start-from { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: #606266; }
+.preview-summary { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: #606266; margin-bottom: 10px; }
 .preview-summary .warn { color: #e6a23c; }
+.adjust-row { margin-bottom: 10px; }
 </style>

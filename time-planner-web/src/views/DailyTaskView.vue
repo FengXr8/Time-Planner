@@ -2,6 +2,10 @@
   <div>
     <h3 class="page-title">每日清单</h3>
 
+    <el-alert v-if="isFuture" type="info" show-icon :closable="false"
+              title="这是未来日期的任务，勾选表示已提前完成；补记时间将记到今天"
+              style="margin-bottom: 12px" />
+
     <!-- 日期切换 + 当日统计 + 近 7 天 -->
     <el-card shadow="never" style="margin-bottom: 16px">
       <div class="toolbar">
@@ -236,6 +240,7 @@ const store = useUserStore()
 
 const today = computed(() => stats.value.todayStats || {})
 const rateText = computed(() => `${today.value.completionRate ?? 0}%`)
+const isFuture = computed(() => date.value > todayStr())
 
 function priorityText(p) {
   return PRIORITY_TEXT[p] || '—'

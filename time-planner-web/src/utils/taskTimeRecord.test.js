@@ -106,15 +106,16 @@ test('完成与当前时刻同分钟时开始时间往前推一分钟', () => {
   assert.equal(draft.startTime, '19:51')
 })
 
-test('历史日期结束时间不按当前时刻截断', () => {
+test('历史任务补记落到今天并截断到当前时刻', () => {
   const draft = createRecordDraft(
     makeTask({ taskDate: '2026-10-28', completedAt: '2026-10-28T20:00:00' }),
     CATEGORIES,
     TODAY,
     NOW
   )
-  assert.equal(draft.startTime, '20:00')
-  assert.equal(draft.endTime, '21:00')
+  assert.equal(draft.date, TODAY)
+  assert.equal(draft.startTime, '11:04')
+  assert.equal(draft.endTime, '11:05')
 })
 
 test('completedAt 与任务日期不同日则回退当前时刻（当天）', () => {
@@ -134,25 +135,39 @@ test('无 completedAt 且当天用当前时刻', () => {
   assert.equal(draft.endTime, '11:05')
 })
 
-test('无 completedAt 且历史日用 09:00', () => {
+test('无 completedAt 且历史日：落到今天当前时刻', () => {
   const draft = createRecordDraft(
     makeTask({ taskDate: '2026-10-28' }),
     CATEGORIES,
     TODAY,
     NOW
   )
-  assert.equal(draft.startTime, '09:00')
-  assert.equal(draft.endTime, '10:00')
+  assert.equal(draft.date, TODAY)
+  assert.equal(draft.startTime, '11:04')
+  assert.equal(draft.endTime, '11:05')
 })
 
-test('completedAt 只有日期时回退默认开始时间', () => {
+test('completedAt 只有日期时回退当前时刻', () => {
   const draft = createRecordDraft(
     makeTask({ completedAt: '2026-10-30', taskDate: '2026-10-28' }),
     CATEGORIES,
     TODAY,
     NOW
   )
-  assert.equal(draft.startTime, '09:00')
+  assert.equal(draft.date, TODAY)
+  assert.equal(draft.startTime, '11:04')
+})
+
+test('未来任务提前打卡：补记日期落到今天', () => {
+  const draft = createRecordDraft(
+    makeTask({ taskDate: '2026-11-05' }),
+    CATEGORIES,
+    TODAY,
+    NOW
+  )
+  assert.equal(draft.date, TODAY)
+  assert.equal(draft.startTime, '11:04')
+  assert.equal(draft.endTime, '11:05')
 })
 
 test('estMinutes 为空时按 30 分钟预填', () => {
@@ -162,7 +177,8 @@ test('estMinutes 为空时按 30 分钟预填', () => {
     TODAY,
     NOW
   )
-  assert.equal(draft.endTime, '20:22')
+  assert.equal(draft.date, TODAY)
+  assert.equal(draft.endTime, '11:05')
 })
 
 test('分类为空时 categoryId 为 null', () => {

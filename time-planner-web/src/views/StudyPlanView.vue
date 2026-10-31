@@ -37,7 +37,9 @@
             <el-button v-if="row.status === 'DRAFT'" link type="primary" size="small"
                        @click="enterPreview(row.id)">预览 / 编辑</el-button>
             <el-button v-if="row.status === 'DRAFT'" link type="success" size="small"
-                       @click="onConfirm(row)">确认下发</el-button>
+                       @click="enterPreviewAndConfirm(row.id)">确认下发</el-button>
+            <el-button v-if="['CONFIRMED', 'PAUSED', 'COMPLETED'].includes(row.status)"
+                       link type="info" size="small" @click="openProgress(row)">执行情况</el-button>
             <el-button v-if="row.status === 'CONFIRMED'" link type="warning" size="small"
                        @click="onPause(row)">暂停</el-button>
             <el-button v-if="row.status === 'PAUSED'" link type="success" size="small"
@@ -59,23 +61,29 @@
                      @done="onGenerated" @retry="mode = 'create'" @back="backToList" />
 
     <!-- 预览编辑 -->
-    <PlanPreviewStep v-else-if="mode === 'preview' && activePlan" :plan="activePlan"
+    <PlanPreviewStep v-else-if="mode === 'preview' && activePlan" :plan="activePlan" :auto-confirm="autoConfirm"
                      @saved="backToList" @back="backToList" @dispatched="onDispatched" />
 
     <!-- 下发结果 -->
     <DispatchResult v-else-if="mode === 'dispatch' && activePlan && dispatchResult"
                     :plan="activePlan" :result="dispatchResult" @back="backToList" />
+
+    <!-- 执行情况抽屉：不离开列表页 -->
+    <el-drawer v-model="progressDrawer" title="执行情况" size="420px">
+      <PlanProgressCard v-if="progressPlan" :plan="progressPlan" />
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { completePlan, confirmPlan, createPlan, getPlan, listPlans, pausePlan, resumePlan } from '../api/plan'
+import { completePlan, createPlan, getPlan, listPlans, pausePlan, resumePlan } from '../api/plan'
 import GoalFormStep from './plan/GoalFormStep.vue'
 import GeneratingPanel from './plan/GeneratingPanel.vue'
 import PlanPreviewStep from './plan/PlanPreviewStep.vue'
 import DispatchResult from './plan/DispatchResult.vue'
+import PlanProgressCard from './plan/PlanProgressCard.vue'
 
 const mode = ref('list')   // list | create | generating | preview | dispatch
 const plans = ref([])
@@ -83,6 +91,9 @@ const loading = ref(false)
 const activePlanId = ref(null)
 const activePlan = ref(null)
 const dispatchResult = ref(null)
+const autoConfirm = ref(false)
+const progressDrawer = ref(false)
+const progressPlan = ref(null)
 
 const statusText = s => ({ GENERATING: '生成中', DRAFT: '草稿', CONFIRMED: '已确认', PAUSED: '已暂停', COMPLETED: '已完成', FAILED: '生成失败' }[s] || s)
 const statusType = s => ({ GENERATING: 'warning', DRAFT: 'primary', CONFIRMED: 'success', FAILED: 'danger' }[s] || 'info')
@@ -107,6 +118,7 @@ const onCreate = async form => {
 
 const onGenerated = plan => {
   activePlan.value = plan
+  autoConfirm.value = false
   mode.value = 'preview'
 }
 
@@ -117,24 +129,20 @@ const onDispatched = ({ plan, result }) => {
   mode.value = 'dispatch'
 }
 
-const onConfirm = async row => {
+/** 列表「确认下发」：进入预览页并自动弹下发预览，避免绕过预览直接下发 */
+const enterPreviewAndConfirm = async id => {
   try {
-    await ElMessageBox.confirm(
-      `确认下发「${row.title}」？下发后将生成每日清单与复习任务，截止日前装不下的任务会标记为延期。`,
-      '确认下发',
-      { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '再想想' }
-    )
-  } catch {
-    return
-  }
-  try {
-    const result = await confirmPlan(row.id)
-    const plan = await getPlan(row.id)
-    activePlan.value = plan
-    dispatchResult.value = result
-    mode.value = 'dispatch'
-    ElMessage.success(`已下发 ${result.dispensedCount} 条任务`)
+    const res = await getPlan(id)
+    activePlan.value = res
+    autoConfirm.value = true
+    mode.value = 'preview'
   } catch { /* 拦截器已提示 */ }
+}
+
+/** 执行情况抽屉：查看进度统计，不离开列表 */
+const openProgress = row => {
+  progressPlan.value = row
+  progressDrawer.value = true
 }
 
 const onPause = async row => {
@@ -194,6 +202,7 @@ const enterPreview = async id => {
   try {
     const res = await getPlan(id)
     activePlan.value = res
+    autoConfirm.value = false
     mode.value = 'preview'
   } catch { /* 拦截器已提示 */ }
 }
@@ -202,6 +211,7 @@ const backToList = () => {
   activePlanId.value = null
   activePlan.value = null
   dispatchResult.value = null
+  autoConfirm.value = false
   mode.value = 'list'
   loadList()
 }

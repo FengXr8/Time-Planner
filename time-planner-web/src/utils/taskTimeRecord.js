@@ -36,26 +36,23 @@ export function parseTaskId(source) {
 
 /**
  * 打卡后的补记草稿
- * 完成时间与任务日期同一天则沿用；否则当天用当前时刻、历史日用 09:00
- * 当天补记的结束时间不晚于当前时刻
+ * 补记日期始终用今天：未来任务提前打卡时不会因 taskDate 在未来被校验拒绝，
+ * 历史任务补打卡也不会把时间块错记到过去。
+ * 完成时间在今天则沿用其时刻，否则用当前时刻；结束时间不晚于当前时刻。
  */
 export function createRecordDraft(task, categories, today, now = new Date()) {
   const completed = String(task.completedAt || '')
-  const sameDay = completed.slice(0, 10) === task.taskDate
-  let start = sameDay && completed.slice(11, 16)
+  const completedToday = completed.slice(0, 10) === today
+  let start = completedToday && completed.slice(11, 16)
     ? completed.slice(11, 16)
-    : task.taskDate === today
-      ? hhmm(now)
-      : '09:00'
+    : hhmm(now)
   let end = endAfter(start, task.estMinutes || 30)
-  if (task.taskDate === today) {
-    const nowTime = hhmm(now)
-    if (end > nowTime) end = nowTime
-    if (end <= start) start = minuteBefore(end)
-  }
+  const nowTime = hhmm(now)
+  if (end > nowTime) end = nowTime
+  if (end <= start) start = minuteBefore(end)
   return {
     categoryId: categories.length ? categories[0].id : null,
-    date: task.taskDate,
+    date: today,
     startTime: start,
     endTime: end,
     note: String(task.title || '').slice(0, 200)

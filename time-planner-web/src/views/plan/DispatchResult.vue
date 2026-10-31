@@ -34,7 +34,8 @@
       </div>
 
       <div v-if="result.firstDate && result.lastDate" class="range">
-        排入日期范围：{{ result.firstDate }} ~ {{ result.lastDate }}
+        排入区间：首日 {{ result.firstDate }} ～ 末日 {{ result.lastDate }}
+        <span v-if="plan.deadline">（截止日 {{ plan.deadline }}）</span>
       </div>
 
       <!-- 负荷热力条（由发放预览/进度数据驱动，E5 起接入） -->

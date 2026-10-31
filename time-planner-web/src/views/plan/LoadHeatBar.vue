@@ -84,7 +84,7 @@ const fmt = date => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-/** 按 ISO 周（周一为起点）分组，周内按日期升序 */
+/** 按 ISO 周（周一为起点）分组，周内按日期升序；周序号从 1 开始 */
 const weeks = computed(() => {
   const groups = new Map()
   const sorted = [...props.days].sort((a, b) => String(a.date).localeCompare(String(b.date)))
@@ -94,9 +94,10 @@ const weeks = computed(() => {
     if (!groups.has(key)) {
       const sunday = new Date(monday)
       sunday.setDate(sunday.getDate() + 6)
+      const weekIndex = groups.size + 1
       groups.set(key, {
         key,
-        label: `第 ${key.substring(5)} ~ ${fmt(sunday).substring(5)} 周`,
+        label: `第 ${weekIndex} 周 · ${key.substring(5)} ~ ${fmt(sunday).substring(5)}`,
         days: [],
         totalMinutes: 0,
         capMinutes: 0,

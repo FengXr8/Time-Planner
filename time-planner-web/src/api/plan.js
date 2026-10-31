@@ -13,10 +13,15 @@ export const getPlan = id => request.get(`/plans/${id}`)
 export const updatePlanTree = (id, data) => request.put(`/plans/${id}`, data)
 
 /** 确认并下发：DRAFT → CONFIRMED，返回下发结果；重复点击幂等返回 isNew=false */
-export const confirmPlan = id => request.post(`/plans/${id}/confirm`, null, { timeout: 30000 })
+export const confirmPlan = (id, startFrom) =>
+  request.post(`/plans/${id}/confirm`, startFrom ? { startFrom } : null, { timeout: 30000 })
 
-/** 下发预览：只算不写，返回按周分组的日负荷与延期预判 */
-export const getDispatchPreview = id => request.get(`/plans/${id}/dispatch-preview`)
+/** 下发预览：只算不写，返回按周分组的日负荷与延期预判；startFrom 可选 TODAY/TOMORROW */
+export const getDispatchPreview = (id, startFrom = 'TOMORROW') =>
+  request.get(`/plans/${id}/dispatch-preview`, { params: { startFrom } })
+
+/** 进度统计：完成率、已下发/已完成/延期/待排与首末日期 */
+export const getPlanProgress = id => request.get(`/plans/${id}/progress`)
 
 /** 暂停：CONFIRMED → PAUSED（明天及以后的清单项逻辑删除） */
 export const pausePlan = id => request.post(`/plans/${id}/pause`)
