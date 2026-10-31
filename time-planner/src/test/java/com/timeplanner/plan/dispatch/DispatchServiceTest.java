@@ -64,7 +64,8 @@ class DispatchServiceTest {
     @BeforeEach
     void setUp() {
         service = new DispatchService(studyPlanMapper, planTaskMapper, treeService, upsertMapper,
-                new GreedyDispatcher(3, 300), List.of(capacityProvider), 1, 0.8);
+                new GreedyDispatcher(3, 300), new ReviewGenerator(2, 1.2),
+                List.of(capacityProvider), 1, 0.8);
     }
 
     @Test
@@ -80,14 +81,17 @@ class DispatchServiceTest {
 
         assertThat(result.isNew()).isTrue();
         assertThat(result.dispensedCount()).isEqualTo(2);
+        assertThat(result.reviewCount()).isEqualTo(4);
         assertThat(result.delayedCount()).isZero();
         assertThat(result.firstDate()).isEqualTo(today.plusDays(1));
-        assertThat(result.lastDate()).isEqualTo(today.plusDays(1));
+        assertThat(result.lastDate()).isEqualTo(today.plusDays(4));
 
         verify(planTaskMapper, times(2)).updateById(any(PlanTask.class));
+        verify(planTaskMapper, times(4)).insert(any(PlanTask.class));
         ArgumentCaptor<DailyTask> dailyCaptor = ArgumentCaptor.forClass(DailyTask.class);
-        verify(upsertMapper, times(2)).upsertPlanTask(dailyCaptor.capture());
-        assertThat(dailyCaptor.getAllValues()).allSatisfy(d -> {
+        verify(upsertMapper, times(6)).upsertPlanTask(dailyCaptor.capture());
+        List<DailyTask> knowledge = dailyCaptor.getAllValues().subList(0, 2);
+        assertThat(knowledge).allSatisfy(d -> {
             assertThat(d.getSource()).isEqualTo(DailyTask.SOURCE_PLAN);
             assertThat(d.getStatus()).isEqualTo(DailyTask.STATUS_TODO);
             assertThat(d.getTaskDate()).isEqualTo(today.plusDays(1));
@@ -96,6 +100,30 @@ class DispatchServiceTest {
         ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
         verify(studyPlanMapper).updateById(planCaptor.capture());
         assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("T13 复习任务字段：priority=1、is_review=1、reviewOfTaskId 指向源任务")
+    void reviewTaskFields() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(plan);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 120, 2))));
+
+        service.confirmAndDispatch(plan);
+
+        ArgumentCaptor<PlanTask> captor = ArgumentCaptor.forClass(PlanTask.class);
+        verify(planTaskMapper, times(2)).insert(captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(t -> {
+            assertThat(t.getPriority()).isEqualTo(PlanTask.PRIORITY_CORE);
+            assertThat(t.getIsReview()).isEqualTo(1);
+            assertThat(t.getReviewOfTaskId()).isEqualTo(1L);
+            assertThat(t.getReviewRound()).isBetween(1, 2);
+            assertThat(t.getEstMinutes()).isEqualTo(30);
+            assertThat(t.getStatus()).isEqualTo(PlanTask.STATUS_DISPENSED);
+            assertThat(t.getDispensedDate()).isBetween(today.plusDays(2), today.plusDays(4));
+        });
     }
 
     @Test

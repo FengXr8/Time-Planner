@@ -18,7 +18,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -37,6 +39,7 @@ public class DispatchService {
     private final PlanTreeService treeService;
     private final DailyTaskUpsertMapper dailyTaskUpsertMapper;
     private final GreedyDispatcher dispatcher;
+    private final ReviewGenerator reviewGenerator;
     private final List<CapacityProvider> capacityProviders;
     private final int startOffsetDays;
     private final double newTaskRatio;
@@ -46,6 +49,7 @@ public class DispatchService {
                            PlanTreeService treeService,
                            DailyTaskUpsertMapper dailyTaskUpsertMapper,
                            GreedyDispatcher dispatcher,
+                           ReviewGenerator reviewGenerator,
                            List<CapacityProvider> capacityProviders,
                            @Value("${timeplanner.plan.dispatch.start-offset-days:1}") int startOffsetDays,
                            @Value("${timeplanner.plan.dispatch.new-task-ratio:0.8}") double newTaskRatio) {
@@ -54,6 +58,7 @@ public class DispatchService {
         this.treeService = treeService;
         this.dailyTaskUpsertMapper = dailyTaskUpsertMapper;
         this.dispatcher = dispatcher;
+        this.reviewGenerator = reviewGenerator;
         this.capacityProviders = capacityProviders;
         this.startOffsetDays = startOffsetDays;
         this.newTaskRatio = newTaskRatio;
@@ -94,16 +99,18 @@ public class DispatchService {
                 dispatcher.dispatch(candidates, capFn, budgetFn, from, locked.getDeadline());
 
         writePlacements(locked, outcome);
+        List<ReviewGenerator.ReviewTask> reviews = writeReviews(locked, outcome);
 
         StudyPlan statusUpdate = new StudyPlan();
         statusUpdate.setId(locked.getId());
         statusUpdate.setStatus(StudyPlan.STATUS_CONFIRMED);
         studyPlanMapper.updateById(statusUpdate);
 
-        log.info("[Dispatch] planId={} 确认下发完成：排入 {} 条（独占 {}），延期 {} 条",
-                locked.getId(), outcome.placements().size(), outcome.soloCount(), outcome.delayed().size());
+        log.info("[Dispatch] planId={} 确认下发完成：排入 {} 条（独占 {}），复习 {} 条，延期 {} 条",
+                locked.getId(), outcome.placements().size(), outcome.soloCount(),
+                reviews.size(), outcome.delayed().size());
 
-        return buildResult(outcome);
+        return buildResult(outcome, reviews);
     }
 
     /** 加载当前版本下待下发的非复习任务，并从阶段补齐 phaseSeq */
@@ -149,24 +156,76 @@ public class DispatchService {
         }
     }
 
+    /**
+     * 复习任务生成并落库：plan_task 插入新行（is_review=1）+ daily_task 投影。
+     * 复习与当日新知耗时叠加，超过 cap×1.2 时按配置顺延，越过截止日则丢弃该轮。
+     */
+    private List<ReviewGenerator.ReviewTask> writeReviews(StudyPlan plan, GreedyDispatcher.Outcome outcome) {
+        Map<LocalDate, Integer> newUsed = new HashMap<>();
+        for (GreedyDispatcher.Placement placement : outcome.placements()) {
+            newUsed.merge(placement.date(), estOf(placement.task()), Integer::sum);
+        }
+        Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
+        List<ReviewGenerator.ReviewTask> reviews = reviewGenerator.generate(
+                outcome.placements(), newUsed, plan.getDeadline(), capFn);
+
+        for (ReviewGenerator.ReviewTask review : reviews) {
+            PlanTask source = review.source().task();
+
+            PlanTask task = new PlanTask();
+            task.setPlanId(plan.getId());
+            task.setPhaseId(source.getPhaseId());
+            task.setVersion(source.getVersion());
+            task.setSubject(source.getSubject());
+            task.setTitle(source.getTitle() + "（第" + review.round() + "轮复习）");
+            task.setEstMinutes(review.estMinutes());
+            task.setPriority(PlanTask.PRIORITY_CORE);
+            task.setIsReview(1);
+            task.setReviewOfTaskId(source.getId());
+            task.setReviewRound(review.round());
+            task.setDispensedDate(review.date());
+            task.setStatus(PlanTask.STATUS_DISPENSED);
+            planTaskMapper.insert(task);
+
+            DailyTask daily = new DailyTask();
+            daily.setUserId(plan.getUserId());
+            daily.setTaskDate(review.date());
+            daily.setTitle(task.getTitle());
+            daily.setSource(DailyTask.SOURCE_PLAN);
+            daily.setPlanTaskId(task.getId());
+            daily.setEstMinutes(review.estMinutes());
+            daily.setPriority(PlanTask.PRIORITY_CORE);
+            daily.setStatus(DailyTask.STATUS_TODO);
+            daily.setSortOrder(sortOrderOf(task, review.source().phaseSeq()));
+            dailyTaskUpsertMapper.upsertPlanTask(daily);
+        }
+        return reviews;
+    }
+
     /** priority×100 + phaseSeq×10：当天核心任务在前，阶段顺序不乱 */
     private int sortOrderOf(PlanTask task, int phaseSeq) {
         int priority = task.getPriority() == null ? PlanTask.PRIORITY_IMPORTANT : task.getPriority();
         return priority * 100 + phaseSeq * 10;
     }
 
-    private DispatchResultVO buildResult(GreedyDispatcher.Outcome outcome) {
+    private DispatchResultVO buildResult(GreedyDispatcher.Outcome outcome,
+                                         List<ReviewGenerator.ReviewTask> reviews) {
         List<DelayedTaskVO> delayedTasks = outcome.delayed().stream()
                 .map(t -> new DelayedTaskVO(t.getTitle(), t.getSubject(),
                         t.getEstMinutes(), t.getPriority()))
                 .toList();
-        List<LocalDate> dates = outcome.placements().stream()
-                .map(GreedyDispatcher.Placement::date).toList();
+        List<LocalDate> dates = new ArrayList<>(outcome.placements().stream()
+                .map(GreedyDispatcher.Placement::date).toList());
+        reviews.forEach(r -> dates.add(r.date()));
         LocalDate first = dates.stream().min(LocalDate::compareTo).orElse(null);
         LocalDate last = dates.stream().max(LocalDate::compareTo).orElse(null);
-        return new DispatchResultVO(true, outcome.placements().size(), 0,
+        return new DispatchResultVO(true, outcome.placements().size(), reviews.size(),
                 outcome.delayed().size(), outcome.soloCount(), outcome.capacityWarning(),
                 first, last, delayedTasks);
+    }
+
+    private int estOf(PlanTask task) {
+        return task.getEstMinutes() == null ? 0 : task.getEstMinutes();
     }
 
     /** 重复确认：从库内当前版本统计，不产生任何新行 */
