@@ -15,6 +15,9 @@ export const updatePlanTree = (id, data) => request.put(`/plans/${id}`, data)
 /** 确认并下发：DRAFT → CONFIRMED，返回下发结果；重复点击幂等返回 isNew=false */
 export const confirmPlan = id => request.post(`/plans/${id}/confirm`, null, { timeout: 30000 })
 
+/** 下发预览：只算不写，返回按周分组的日负荷与延期预判 */
+export const getDispatchPreview = id => request.get(`/plans/${id}/dispatch-preview`)
+
 /** 暂停：CONFIRMED → PAUSED（明天及以后的清单项逻辑删除） */
 export const pausePlan = id => request.post(`/plans/${id}/pause`)
 

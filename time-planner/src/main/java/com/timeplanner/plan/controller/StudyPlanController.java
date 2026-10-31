@@ -6,6 +6,7 @@ import com.timeplanner.plan.dto.PlanCreateRequest;
 import com.timeplanner.plan.dto.PlanDetailVO;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
+import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.service.StudyPlanService;
@@ -73,6 +74,14 @@ public class StudyPlanController {
     public Result<PlanProgressVO> progress(@RequestAttribute("currentUserId") Long userId,
                                            @PathVariable Long id) {
         return Result.ok(studyPlanService.progress(userId, id));
+    }
+
+    /** 下发预览：只算不写，返回按周分组的日负荷与延期预判 */
+    @GetMapping("/{id}/dispatch-preview")
+    @RequirePermission("plan:view")
+    public Result<DispatchPreviewVO> dispatchPreview(@RequestAttribute("currentUserId") Long userId,
+                                                     @PathVariable Long id) {
+        return Result.ok(studyPlanService.preview(userId, id));
     }
 
     /** 暂停：CONFIRMED → PAUSED（逻辑删除明天及以后的投影） */

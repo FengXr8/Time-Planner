@@ -9,6 +9,7 @@ import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
 import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
 import com.timeplanner.plan.dispatch.DispatchService;
+import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.entity.StudyPlan;
@@ -184,6 +185,11 @@ public class StudyPlanService {
     /** 进度统计（模块 F 前置） */
     public PlanProgressVO progress(Long userId, Long id) {
         return dispatchService.progress(getOwned(userId, id));
+    }
+
+    /** 下发预览（只算不写） */
+    public DispatchPreviewVO preview(Long userId, Long id) {
+        return dispatchService.preview(getOwned(userId, id));
     }
 
     private StudyPlan getOwned(Long userId, Long id) {

@@ -72,17 +72,41 @@
         <div>
           <el-button @click="$emit('back')">返回列表</el-button>
           <el-button type="primary" plain :loading="saving" @click="save">保存修改</el-button>
-          <el-button type="primary" :loading="dispatching" @click="confirmAndDispatch">确认并下发</el-button>
+          <el-button type="primary" :loading="dispatching" @click="openPreview">确认并下发</el-button>
         </div>
       </div>
     </el-card>
+
+    <!-- 下发预览：先看负荷与延期风险，再二次确认 -->
+    <el-dialog v-model="previewDialog" title="下发预览" width="640px">
+      <div v-loading="previewLoading" style="min-height: 120px">
+        <template v-if="preview">
+          <el-alert v-if="preview.overDeadline" type="error" show-icon :closable="false"
+                    :title="`任务总时长超过截止日前的总容量（每日约 ${preview.capPerDay} 分钟），部分任务将延期`"
+                    style="margin-bottom: 8px" />
+          <el-alert v-if="preview.capacityWarning" type="warning" show-icon :closable="false"
+                    :title="preview.capacityWarning" style="margin-bottom: 8px" />
+          <div class="preview-summary">
+            <span>每日容量 <b>{{ preview.capPerDay }}</b> 分钟（新学预算 {{ preview.budgetPerDay }} 分钟）</span>
+            <span>预计延期 <b class="warn">{{ preview.predictedDelayedCount }}</b> 条</span>
+            <span>空日独占 <b>{{ preview.predictedSoloCount }}</b> 条</span>
+          </div>
+          <LoadHeatBar :days="preview.days" />
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="previewDialog = false">再想想</el-button>
+        <el-button type="primary" :loading="dispatching" :disabled="previewLoading" @click="doConfirm">确认下发</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { confirmPlan, updatePlanTree } from '../../api/plan'
+import { ElMessage } from 'element-plus'
+import { confirmPlan, getDispatchPreview, updatePlanTree } from '../../api/plan'
+import LoadHeatBar from './LoadHeatBar.vue'
 
 const props = defineProps({ plan: { type: Object, required: true } })
 const emit = defineEmits(['saved', 'back', 'dispatched'])
@@ -90,6 +114,9 @@ const emit = defineEmits(['saved', 'back', 'dispatched'])
 const activeNames = ref([0])
 const saving = ref(false)
 const dispatching = ref(false)
+const previewDialog = ref(false)
+const previewLoading = ref(false)
+const preview = ref(null)
 // 深拷贝为可编辑草稿，不直接改 props
 const draft = reactive({
   phases: (props.plan.phases || []).map(p => ({
@@ -154,22 +181,29 @@ const save = async () => {
   }
 }
 
-/** 确认并下发：先保存编辑内容，再确认生成每日清单与复习任务 */
-const confirmAndDispatch = async () => {
+/** 确认并下发第一步：先保存编辑内容，再拉取下发热力预览 */
+const openPreview = async () => {
   if (!validateDraft()) return
+  preview.value = null
+  previewDialog.value = true
+  previewLoading.value = true
   try {
-    await ElMessageBox.confirm(
-      '确认后将立即生成每日清单与复习任务；截止日前装不下的任务会标记为延期。是否继续？',
-      '确认下发',
-      { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '再想想' }
-    )
+    await updatePlanTree(props.plan.id, { phases: draft.phases })
+    preview.value = await getDispatchPreview(props.plan.id)
   } catch {
-    return
+    previewDialog.value = false
+  } finally {
+    previewLoading.value = false
   }
+}
+
+/** 二次确认：生成每日清单与复习任务，进入结果页 */
+const doConfirm = async () => {
   dispatching.value = true
   try {
     const plan = await updatePlanTree(props.plan.id, { phases: draft.phases })
     const result = await confirmPlan(props.plan.id)
+    previewDialog.value = false
     ElMessage.success(`已下发 ${result.dispensedCount} 条任务`)
     emit('dispatched', { plan, result })
   } catch {
@@ -187,4 +221,6 @@ const confirmAndDispatch = async () => {
 .phase-sum { color: #606266; font-size: 13px; margin-right: 12px; }
 .phase-actions { margin-top: 8px; }
 .footer { display: flex; justify-content: space-between; margin-top: 16px; }
+.preview-summary { display: flex; gap: 18px; font-size: 13px; color: #606266; margin-bottom: 10px; }
+.preview-summary .warn { color: #e6a23c; }
 </style>

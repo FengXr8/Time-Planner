@@ -3,6 +3,7 @@ package com.timeplanner.plan.dispatch;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.timeplanner.common.BizException;
 import com.timeplanner.entity.DailyTask;
+import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.entity.PlanPhase;
 import com.timeplanner.plan.entity.PlanTask;
@@ -183,6 +184,44 @@ class DispatchServiceTest {
         ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
         verify(studyPlanMapper).updateById(planCaptor.capture());
         assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("V15 预览：dry-run 不写库，按周分组返回日负荷")
+    void previewBuildsWeeklyLoad() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1), task(2L, 60, 2), task(3L, 60, 3))));
+
+        DispatchPreviewVO preview = service.preview(plan);
+
+        assertThat(preview.capPerDay()).isEqualTo(300);
+        assertThat(preview.budgetPerDay()).isEqualTo(240);
+        assertThat(preview.days()).hasSize(30);
+        assertThat(preview.weeks()).isNotEmpty();
+        assertThat(preview.predictedDelayedCount()).isZero();
+        assertThat(preview.overDeadline()).isFalse();
+        assertThat(preview.days().get(0).capMinutes()).isEqualTo(300);
+        verify(planTaskMapper, never()).insert(any(PlanTask.class));
+        verify(planTaskMapper, never()).updateById(any(PlanTask.class));
+        verify(upsertMapper, never()).upsertPlanTask(any(DailyTask.class));
+    }
+
+    @Test
+    @DisplayName("预览：容量低于单任务时长时预判延期并告警")
+    void previewPredictsDelayed() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(2));
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(60);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1), task(2L, 60, 2), task(3L, 60, 3))));
+
+        DispatchPreviewVO preview = service.preview(plan);
+
+        assertThat(preview.predictedDelayedCount()).isEqualTo(1);
+        assertThat(preview.predictedDelayedTasks()).hasSize(1);
+        assertThat(preview.overDeadline()).isTrue();
+        assertThat(preview.capacityWarning()).contains("装不进");
     }
 
     @Test

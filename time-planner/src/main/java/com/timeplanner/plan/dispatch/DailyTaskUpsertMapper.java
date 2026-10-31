@@ -63,4 +63,31 @@ public interface DailyTaskUpsertMapper {
              WHERE p.plan_id = #{planId} AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
             """)
     int reviveReviewProjections(@Param("planId") Long planId);
+
+    /**
+     * 00:30 补发：查询「今天应发但清单里缺失」的计划任务。
+     * 只补当天（dispensed_date = date）；PAUSED/COMPLETED 计划不补；历史漏发不追补。
+     * sort_order 直接按 priority × 100 + 阶段序号 × 10 计算，免去额外查阶段表。
+     */
+    @Select("""
+            SELECT p.id AS plan_task_id,
+                   sp.user_id AS user_id,
+                   p.dispensed_date AS task_date,
+                   p.title AS title,
+                   p.est_minutes AS est_minutes,
+                   p.priority AS priority,
+                   p.priority * 100 + COALESCE(ph.seq, 0) * 10 AS sort_order
+            FROM plan_task p
+            JOIN study_plan sp ON sp.id = p.plan_id
+            LEFT JOIN plan_phase ph ON ph.id = p.phase_id
+            WHERE sp.status = 'CONFIRMED' AND sp.deleted = 0
+              AND p.version = sp.current_version
+              AND p.status = 'DISPENSED'
+              AND p.dispensed_date = #{date}
+              AND NOT EXISTS (
+                  SELECT 1 FROM daily_task d
+                  WHERE d.plan_task_id = p.id AND d.task_date = p.dispensed_date AND d.deleted = 0
+              )
+            """)
+    List<DailyTask> selectMissingProjections(@Param("date") LocalDate date);
 }

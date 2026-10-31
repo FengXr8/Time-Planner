@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.timeplanner.common.BizException;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.plan.dispatch.dto.DelayedTaskVO;
+import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.entity.PlanTask;
@@ -19,7 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -161,6 +164,104 @@ public class DispatchService {
                 : BigDecimal.valueOf(done).multiply(BigDecimal.valueOf(100))
                         .divide(BigDecimal.valueOf(dispensed), 2, RoundingMode.HALF_UP);
         return new PlanProgressVO(tasks.size(), dispensed, done, delayed, pending, rate, first, last);
+    }
+
+    /** 下发预览（dry-run，不写库）：同一套装填与复习算法，只返回日负荷与延期预判 */
+    public DispatchPreviewVO preview(StudyPlan plan) {
+        LocalDate today = LocalDate.now();
+        if (plan.getDeadline() == null || plan.getDeadline().isBefore(today)) {
+            throw new BizException(1012, "截止日期已过，请先修改截止日期");
+        }
+        List<GreedyDispatcher.Candidate> candidates = loadCandidates(plan);
+        if (candidates.isEmpty()) {
+            throw new BizException(1010, "计划没有任务，请先添加或重新生成");
+        }
+
+        Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
+        Function<LocalDate, Integer> budgetFn = date ->
+                Math.max(1, (int) Math.floor(capFn.apply(date) * newTaskRatio));
+        LocalDate from = today.plusDays(startOffsetDays);
+        GreedyDispatcher.Outcome outcome =
+                dispatcher.dispatch(candidates, capFn, budgetFn, from, plan.getDeadline());
+
+        Map<LocalDate, Integer> newUsed = new HashMap<>();
+        for (GreedyDispatcher.Placement placement : outcome.placements()) {
+            newUsed.merge(placement.date(), estOf(placement.task()), Integer::sum);
+        }
+        List<ReviewGenerator.ReviewTask> reviews =
+                reviewGenerator.generate(outcome.placements(), newUsed, plan.getDeadline(), capFn);
+
+        Map<LocalDate, Integer> minutes = new HashMap<>();
+        Map<LocalDate, Integer> taskCounts = new HashMap<>();
+        for (GreedyDispatcher.Placement placement : outcome.placements()) {
+            minutes.merge(placement.date(), estOf(placement.task()), Integer::sum);
+            taskCounts.merge(placement.date(), 1, Integer::sum);
+        }
+        for (ReviewGenerator.ReviewTask review : reviews) {
+            minutes.merge(review.date(), review.estMinutes(), Integer::sum);
+            taskCounts.merge(review.date(), 1, Integer::sum);
+        }
+
+        List<DispatchPreviewVO.DayLoad> days = new ArrayList<>();
+        List<DispatchPreviewVO.WeekLoad> weeks = new ArrayList<>();
+        LocalDate cursor = from;
+        LocalDate weekStart = null;
+        int weekIndex = 0;
+        int weekMinutes = 0;
+        int weekCap = 0;
+        int weekTasks = 0;
+        int totalCap = 0;
+        while (!cursor.isAfter(plan.getDeadline())) {
+            LocalDate monday = cursor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            if (weekStart == null || !monday.equals(weekStart)) {
+                if (weekStart != null) {
+                    weeks.add(new DispatchPreviewVO.WeekLoad(weekIndex, weekStart,
+                            cursor.minusDays(1), weekMinutes, weekCap, weekTasks));
+                }
+                weekStart = monday;
+                weekIndex++;
+                weekMinutes = 0;
+                weekCap = 0;
+                weekTasks = 0;
+            }
+            int cap = capFn.apply(cursor);
+            int est = minutes.getOrDefault(cursor, 0);
+            int tasksToday = taskCounts.getOrDefault(cursor, 0);
+            double ratio = cap <= 0 ? (est > 0 ? 1.0 : 0.0) : (double) est / cap;
+            days.add(new DispatchPreviewVO.DayLoad(cursor, est, cap, tasksToday,
+                    Math.round(ratio * 100.0) / 100.0));
+            weekMinutes += est;
+            weekCap += cap;
+            weekTasks += tasksToday;
+            totalCap += cap;
+            cursor = cursor.plusDays(1);
+        }
+        if (weekStart != null) {
+            weeks.add(new DispatchPreviewVO.WeekLoad(weekIndex, weekStart,
+                    plan.getDeadline(), weekMinutes, weekCap, weekTasks));
+        }
+
+        int totalEst = 0;
+        for (GreedyDispatcher.Candidate candidate : candidates) {
+            totalEst += estOf(candidate.task());
+        }
+        boolean overDeadline = totalEst > totalCap;
+
+        String warning = outcome.capacityWarning();
+        if (!outcome.delayed().isEmpty()) {
+            String delayedMsg = String.format("有 %d 个任务装不进截止日期，建议延长截止日期或提高每周可投入时间。",
+                    outcome.delayed().size());
+            warning = warning == null ? delayedMsg : warning + delayedMsg;
+        }
+
+        int capPerDay = capFn.apply(from);
+        int budgetPerDay = Math.max(1, (int) Math.floor(capPerDay * newTaskRatio));
+        List<DelayedTaskVO> delayedTasks = outcome.delayed().stream()
+                .map(t -> new DelayedTaskVO(t.getTitle(), t.getSubject(),
+                        t.getEstMinutes(), t.getPriority()))
+                .toList();
+        return new DispatchPreviewVO(capPerDay, budgetPerDay, weeks, days,
+                outcome.delayed().size(), outcome.soloCount(), delayedTasks, overDeadline, warning);
     }
 
     /** confirm / resume 共用的下发主流程；resume 时额外复活被暂停逻辑删除的投影 */
