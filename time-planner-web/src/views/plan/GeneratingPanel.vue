@@ -23,7 +23,7 @@ const props = defineProps({ planId: { type: Number, required: true } })
 const emit = defineEmits(['done', 'retry', 'back'])
 
 const POLL_INTERVAL = 2000
-const MAX_POLLS = 30   // 上限 30 次 × 2s = 60s，与后端生成超时对齐
+const MAX_POLLS = 60   // 上限 60 次 × 2s = 120s，覆盖后端 90s 墙钟超时 + RULE 降级耗时
 
 const seconds = ref(0)
 const failed = ref(false)

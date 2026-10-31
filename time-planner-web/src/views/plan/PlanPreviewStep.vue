@@ -1,8 +1,8 @@
 <template>
   <div class="plan-preview">
-    <!-- 降级横幅：generator=RULE 时显著标记，杜绝静默降级（设计文档 §6-L3） -->
-    <el-alert v-if="plan.generator === 'RULE'" type="warning" show-icon :closable="false"
-              title="本计划由离线规则模板生成（AI 未启用或已降级），请逐条核对后再保存"
+    <!-- 降级横幅：generator=RULE 时标记；llmEnabled=true 表示在线降级(警告)，false 表示主动离线(中性) -->
+    <el-alert v-if="plan.generator === 'RULE'" :type="plan.llmEnabled ? 'warning' : 'info'" show-icon :closable="false"
+              :title="plan.llmEnabled ? '本计划由离线规则模板生成（AI 已降级），请逐条核对后再保存' : '当前为离线规则模式（AI 未启用）'"
               style="margin-bottom: 12px" />
 
     <el-card>
