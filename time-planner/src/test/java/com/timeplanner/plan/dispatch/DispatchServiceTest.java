@@ -129,20 +129,25 @@ class DispatchServiceTest {
     }
 
     @Test
-    @DisplayName("V14 暂停：明天及以后的投影逻辑删除、任务回 PENDING、计划置 PAUSED")
+    @DisplayName("V14 暂停：未完成投影逻辑删除并回 PENDING；已提前完成的投影保留记录")
     void pauseDeletesFutureProjections() {
         StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
         when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(confirmed);
+        DailyTask doneProjection = projection(102L, 3L, today.plusDays(2));
+        doneProjection.setStatus(DailyTask.STATUS_DONE);
         when(upsertMapper.selectPlanProjectionsFrom(PLAN_ID, today.plusDays(1)))
                 .thenReturn(List.of(projection(100L, 1L, today.plusDays(2)),
-                        projection(101L, 2L, today.plusDays(3))));
+                        projection(101L, 2L, today.plusDays(3)),
+                        doneProjection));
 
         service.pause(confirmed);
 
         verify(upsertMapper).logicalDeleteById(100L);
         verify(upsertMapper).logicalDeleteById(101L);
+        verify(upsertMapper, never()).logicalDeleteById(102L);
         verify(planTaskMapper).resetToPending(1L);
         verify(planTaskMapper).resetToPending(2L);
+        verify(planTaskMapper, never()).resetToPending(3L);
 
         ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
         verify(studyPlanMapper).updateById(planCaptor.capture());
@@ -176,7 +181,7 @@ class DispatchServiceTest {
 
         verify(upsertMapper).revive(eq(1L), any(LocalDate.class));
         verify(upsertMapper, times(1)).revive(anyLong(), any(LocalDate.class));
-        verify(upsertMapper).reviveReviewProjections(PLAN_ID);
+        verify(upsertMapper).reviveReviewProjections(eq(PLAN_ID), eq(LocalDate.now()));
         verify(planTaskMapper, times(1)).updateById(any(PlanTask.class));
         assertThat(result.dispensedCount()).isEqualTo(1);
         assertThat(result.reviewCount()).isZero();
@@ -313,6 +318,29 @@ class DispatchServiceTest {
     }
 
     @Test
+    @DisplayName("R1 暂停中确认：返回 1009，不产生下发数据")
+    void confirmOnPausedRejected() {
+        StudyPlan paused = plan(StudyPlan.STATUS_PAUSED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(paused);
+
+        assertThatThrownBy(() -> service.confirmAndDispatch(paused))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1009));
+        verify(upsertMapper, never()).upsertPlanTask(any(DailyTask.class));
+    }
+
+    @Test
+    @DisplayName("R1 已完成计划确认：返回 1009，不再是假下发")
+    void confirmOnCompletedRejected() {
+        StudyPlan completed = plan(StudyPlan.STATUS_COMPLETED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(completed);
+
+        assertThatThrownBy(() -> service.confirmAndDispatch(completed))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1009));
+    }
+
+    @Test
     @DisplayName("空计划树：返回 1010")
     void emptyTreeRejected() {
         StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(30));
@@ -331,6 +359,27 @@ class DispatchServiceTest {
         when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(plan);
 
         assertThatThrownBy(() -> service.confirmAndDispatch(plan))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1012));
+    }
+
+    @Test
+    @DisplayName("截止日为今天：确认下发返回 1012")
+    void todayDeadlineRejected() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today);
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(plan);
+
+        assertThatThrownBy(() -> service.confirmAndDispatch(plan))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1012));
+    }
+
+    @Test
+    @DisplayName("截止日为今天：预览返回 1012")
+    void previewTodayDeadlineRejected() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today);
+
+        assertThatThrownBy(() -> service.preview(plan, "TODAY"))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1012));
     }

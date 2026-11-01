@@ -16,8 +16,8 @@ public class PlanTreeUpdateRequest {
     @NotEmpty(message = "计划至少包含 1 个阶段")
     private List<@Valid Phase> phases;
 
-    /** 截止日期：不能早于今天（今天仍可下发） */
-    @FutureOrPresent(message = "截止日期不能早于今天")
+    /** 截止日期：必须晚于今天（与创建接口口径一致） */
+    @Future(message = "截止日期必须晚于今天")
     private LocalDate deadline;
 
     @DecimalMin(value = "0.5", message = "每周投入至少 0.5 小时")

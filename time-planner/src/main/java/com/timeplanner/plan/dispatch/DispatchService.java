@@ -77,7 +77,8 @@ public class DispatchService {
 
     /**
      * 确认并下发：DRAFT → CONFIRMED，任务装填到日并写入 daily_task 投影。
-     * 非 DRAFT 直接返回当前统计（isNew=false），用于重复点击 / 网络重试。
+     * 仅 CONFIRMED 幂等返回当前统计（isNew=false），用于重复点击 / 网络重试；
+     * PAUSED 走 resume、COMPLETED 与其他状态一律 1009，避免状态机空转。
      */
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO confirmAndDispatch(StudyPlan plan) {
@@ -88,10 +89,12 @@ public class DispatchService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO confirmAndDispatch(StudyPlan plan, String startFrom) {
         StudyPlan locked = lock(plan);
-        if (!StudyPlan.STATUS_DRAFT.equals(locked.getStatus())) {
+        if (StudyPlan.STATUS_CONFIRMED.equals(locked.getStatus())) {
             return existingResult(locked);
         }
-        stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
+        if (!StudyPlan.STATUS_DRAFT.equals(locked.getStatus())) {
+            throw new BizException(1009, "当前状态不支持该操作");
+        }
         return doDispatch(locked, false, resolveFrom(startFrom));
     }
 
@@ -106,12 +109,21 @@ public class DispatchService {
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         List<DailyTask> projections =
                 dailyTaskUpsertMapper.selectPlanProjectionsFrom(locked.getId(), tomorrow);
+        int deleted = 0;
+        int kept = 0;
         for (DailyTask projection : projections) {
+            // 已提前完成的未来任务：保留投影，否则打卡记录与统计数据会被一起删掉
+            if (DailyTask.STATUS_DONE.equals(projection.getStatus())) {
+                kept++;
+                continue;
+            }
             dailyTaskUpsertMapper.logicalDeleteById(projection.getId());
             planTaskMapper.resetToPending(projection.getPlanTaskId());
+            deleted++;
         }
         advanceStatus(locked.getId(), StudyPlan.STATUS_PAUSED);
-        log.info("[Dispatch] planId={} 已暂停：逻辑删除 {} 条未来投影", locked.getId(), projections.size());
+        log.info("[Dispatch] planId={} 已暂停：逻辑删除 {} 条未来投影，保留 {} 条已完成记录",
+                locked.getId(), deleted, kept);
     }
 
     /**
@@ -123,7 +135,7 @@ public class DispatchService {
         StudyPlan locked = lock(plan);
         stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
         DispatchResultVO result = doDispatch(locked, true, resolveFrom(null));
-        dailyTaskUpsertMapper.reviveReviewProjections(locked.getId());
+        dailyTaskUpsertMapper.reviveReviewProjections(locked.getId(), LocalDate.now());
         return result;
     }
 
@@ -180,8 +192,8 @@ public class DispatchService {
     /** startFrom：TODAY / TOMORROW（null 走配置默认），决定预览首日 */
     public DispatchPreviewVO preview(StudyPlan plan, String startFrom) {
         LocalDate today = LocalDate.now();
-        if (plan.getDeadline() == null || plan.getDeadline().isBefore(today)) {
-            throw new BizException(1012, "截止日期已过，请先修改截止日期");
+        if (plan.getDeadline() == null || !plan.getDeadline().isAfter(today)) {
+            throw new BizException(1012, "截止日期必须晚于今天，请先修改截止日期");
         }
         List<GreedyDispatcher.Candidate> candidates = loadCandidates(plan);
         if (candidates.isEmpty()) {
@@ -278,8 +290,8 @@ public class DispatchService {
     /** confirm / resume 共用的下发主流程；resume 时额外复活被暂停逻辑删除的投影 */
     private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode, LocalDate from) {
         LocalDate today = LocalDate.now();
-        if (locked.getDeadline() == null || locked.getDeadline().isBefore(today)) {
-            throw new BizException(1012, "截止日期已过，请先修改截止日期");
+        if (locked.getDeadline() == null || !locked.getDeadline().isAfter(today)) {
+            throw new BizException(1012, "截止日期必须晚于今天，请先修改截止日期");
         }
 
         List<GreedyDispatcher.Candidate> candidates = loadCandidates(locked);

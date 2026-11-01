@@ -30,6 +30,24 @@ class PlanTreeUpdateRequestTest {
     }
 
     @Test
+    @DisplayName("截止日期为今天：校验拒绝")
+    void todayDeadlineRejected() {
+        PlanTreeUpdateRequest req = validRequest();
+        req.setDeadline(LocalDate.now());
+
+        assertThat(VALIDATOR.validate(req)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("截止日期为明天：校验通过")
+    void tomorrowDeadlineAccepted() {
+        PlanTreeUpdateRequest req = validRequest();
+        req.setDeadline(LocalDate.now().plusDays(1));
+
+        assertThat(VALIDATOR.validate(req)).isEmpty();
+    }
+
+    @Test
     @DisplayName("每周投入超过 70 小时：校验拒绝")
     void weeklyHoursTooLarge() {
         PlanTreeUpdateRequest req = validRequest();

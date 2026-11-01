@@ -168,7 +168,7 @@ const phaseSum = phase => phase.tasks.reduce((s, t) => s + (t.estMinutes || 0), 
 const isPastDate = d => {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
-  return d.getTime() < today.getTime()
+  return d.getTime() <= today.getTime()
 }
 
 const capBelowMin = computed(() => !!preview.value && preview.value.capPerDay < 30)
