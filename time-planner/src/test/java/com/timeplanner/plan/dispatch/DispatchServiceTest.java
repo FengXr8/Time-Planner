@@ -21,13 +21,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -67,7 +71,7 @@ class DispatchServiceTest {
     void setUp() {
         service = new DispatchService(studyPlanMapper, planTaskMapper, treeService, upsertMapper,
                 new GreedyDispatcher(3, 300), new ReviewGenerator(2, 1.2), new PlanStateMachine(),
-                List.of(capacityProvider), 1, 0.8);
+                List.of(capacityProvider), 1, 0.8, 2, 1.2);
     }
 
     @Test
@@ -285,13 +289,141 @@ class DispatchServiceTest {
         var vo = service.progress(plan);
 
         assertThat(vo.totalTasks()).isEqualTo(4);
+        assertThat(vo.reviewTaskCount()).isZero();
         assertThat(vo.dispensedCount()).isEqualTo(2);
+        assertThat(vo.newDispensedCount()).isEqualTo(2);
+        assertThat(vo.reviewDispensedCount()).isZero();
         assertThat(vo.doneCount()).isEqualTo(1);
         assertThat(vo.delayedCount()).isEqualTo(1);
         assertThat(vo.pendingCount()).isEqualTo(1);
         assertThat(vo.completionRate()).isEqualByComparingTo("50.00");
         assertThat(vo.firstDate()).isEqualTo(today);
         assertThat(vo.lastDate()).isEqualTo(today.plusDays(1));
+    }
+
+    @Test
+    @DisplayName("R2 进度拆分：已下发按 is_review 拆成新知/复习，完成率仍按合计")
+    void progressSplitsReviewCounts() {
+        StudyPlan plan = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+                statusTask(1L, PlanTask.STATUS_DONE, today, 0),
+                statusTask(2L, PlanTask.STATUS_DISPENSED, today.plusDays(1), 0),
+                statusTask(3L, PlanTask.STATUS_DONE, today, 1),
+                statusTask(4L, PlanTask.STATUS_DELAYED, null, 1)));
+
+        var vo = service.progress(plan);
+
+        assertThat(vo.totalTasks()).isEqualTo(4);
+        assertThat(vo.reviewTaskCount()).isEqualTo(2);
+        assertThat(vo.newDispensedCount()).isEqualTo(2);
+        assertThat(vo.reviewDispensedCount()).isEqualTo(1);
+        assertThat(vo.dispensedCount()).isEqualTo(3);
+        assertThat(vo.doneCount()).isEqualTo(2);
+        assertThat(vo.completionRate()).isEqualByComparingTo("66.67");
+    }
+
+    @Test
+    @DisplayName("R4 预览：总时长恰好等于截止容量时，加入复习后 overDeadline 为 true")
+    void previewOverDeadlineCountsReviews() {
+        StudyPlan plan = plan(StudyPlan.STATUS_DRAFT, today.plusDays(2));
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(60);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1), task(2L, 50, 1))));
+
+        DispatchPreviewVO preview = service.preview(plan);
+
+        // 新知 110 分钟 ≤ 3 天 × 60 分钟，但加 1 条 15 分钟复习后超出
+        assertThat(preview.predictedDelayedCount()).isZero();
+        assertThat(preview.overDeadline()).isTrue();
+    }
+
+    @Test
+    @DisplayName("R3 重新排期：延期任务回待排后重新装填，状态保持 CONFIRMED")
+    void redispatchResetsDelayedTasks() {
+        StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(confirmed);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(planTaskMapper.resetDelayedToPending(PLAN_ID, 1)).thenReturn(1);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1))));
+
+        DispatchResultVO result = service.redispatch(confirmed);
+
+        assertThat(result.isNew()).isTrue();
+        assertThat(result.dispensedCount()).isEqualTo(1);
+        assertThat(result.firstDate()).isEqualTo(today.plusDays(1));
+        verify(planTaskMapper).resetDelayedToPending(PLAN_ID, 1);
+
+        ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
+        verify(studyPlanMapper).updateById(planCaptor.capture());
+        assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("R3 暂停态重新排期：隐含恢复，复活复习后再重排")
+    void redispatchOnPausedImpliesResume() {
+        StudyPlan paused = plan(StudyPlan.STATUS_PAUSED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(paused);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        when(planTaskMapper.resetDelayedToPending(PLAN_ID, 1)).thenReturn(0);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1))));
+
+        DispatchResultVO result = service.redispatch(paused);
+
+        verify(upsertMapper).reviveReviewProjections(eq(PLAN_ID), eq(LocalDate.now()));
+        assertThat(result.dispensedCount()).isEqualTo(1);
+        ArgumentCaptor<StudyPlan> planCaptor = ArgumentCaptor.forClass(StudyPlan.class);
+        verify(studyPlanMapper).updateById(planCaptor.capture());
+        assertThat(planCaptor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("R5 恢复：复习日期校正到源任务新日期之后，并同步每日投影")
+    void resumeAlignsReviewAfterSource() {
+        StudyPlan paused = plan(StudyPlan.STATUS_PAUSED, today.plusDays(10));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(paused);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(300);
+        PlanTask source = task(1L, 60, 1);
+        PlanTask review = reviewTask(3L, 1L, 1);
+        review.setStatus(PlanTask.STATUS_DISPENSED);
+        review.setDispensedDate(today.minusDays(2));
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(phase(1, source, review)));
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(review));
+        when(upsertMapper.selectRevivableReviewTaskIds(PLAN_ID)).thenReturn(List.of(3L));
+        when(planTaskMapper.selectBatchIds(anyCollection())).thenAnswer(invocation -> {
+            Collection<?> ids = invocation.getArgument(0);
+            return ids.contains(3L) ? List.of(review) : List.of(source);
+        });
+
+        service.resume(paused);
+
+        // 源任务被重排到明天，复习顺延到后天（源任务 + 1）
+        assertThat(source.getDispensedDate()).isEqualTo(today.plusDays(1));
+        verify(upsertMapper).moveProjection(3L, today.plusDays(2));
+        verify(planTaskMapper, atLeastOnce()).updateById(argThat((PlanTask t) ->
+                t.getId() != null && t.getId().equals(3L)
+                        && today.plusDays(2).equals(t.getDispensedDate())));
+    }
+
+    @Test
+    @DisplayName("R5 恢复：已恢复复习的容量占用参与新知装填，避免同日叠车")
+    void resumeSeedsCapacityWithRevivedUsage() {
+        StudyPlan paused = plan(StudyPlan.STATUS_PAUSED, today.plusDays(30));
+        when(studyPlanMapper.selectByIdForUpdate(PLAN_ID)).thenReturn(paused);
+        when(capacityProvider.capOf(anyLong(), any(StudyPlan.class), any(LocalDate.class))).thenReturn(60);
+        when(treeService.loadTree(PLAN_ID, 1)).thenReturn(List.of(
+                phase(1, task(1L, 60, 1))));
+        DailyTaskUpsertMapper.DayUsageRow occupied = new DailyTaskUpsertMapper.DayUsageRow();
+        occupied.setDate(today.plusDays(1));
+        occupied.setMinutes(60);
+        when(upsertMapper.selectActiveUsage(PLAN_ID, 1, today.plusDays(1)))
+                .thenReturn(List.of(occupied));
+
+        DispatchResultVO result = service.resume(paused);
+
+        // 明天已被占满，新知只能落到后天
+        assertThat(result.firstDate()).isEqualTo(today.plusDays(2));
     }
 
     @Test
@@ -417,10 +549,15 @@ class DispatchServiceTest {
     }
 
     private PlanTask statusTask(Long id, String status, LocalDate date) {
+        return statusTask(id, status, date, 0);
+    }
+
+    private PlanTask statusTask(Long id, String status, LocalDate date, int isReview) {
         PlanTask task = new PlanTask();
         task.setId(id);
         task.setPlanId(PLAN_ID);
         task.setVersion(1);
+        task.setIsReview(isReview);
         task.setStatus(status);
         task.setDispensedDate(date);
         return task;

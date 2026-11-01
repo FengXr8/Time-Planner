@@ -29,5 +29,12 @@ export const pausePlan = id => request.post(`/plans/${id}/pause`)
 /** 恢复：PAUSED → CONFIRMED（复活清单项并重新装填剩余任务） */
 export const resumePlan = id => request.post(`/plans/${id}/resume`, null, { timeout: 30000 })
 
+/** 参数调整：CONFIRMED / PAUSED 可改截止日与每周投入，只写主表不触发重排 */
+export const updatePlanParams = (id, data) => request.put(`/plans/${id}/params`, data)
+
+/** 重新排期：延期任务回待排后重排；PAUSED 调用会隐含恢复（状态推进 CONFIRMED） */
+export const redispatchPlan = (id, startFrom) =>
+  request.post(`/plans/${id}/redispatch`, startFrom ? { startFrom } : null, { timeout: 30000 })
+
 /** 完成：CONFIRMED/PAUSED → COMPLETED */
 export const completePlan = id => request.post(`/plans/${id}/complete`)

@@ -22,12 +22,15 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -52,6 +55,8 @@ public class DispatchService {
     private final List<CapacityProvider> capacityProviders;
     private final int startOffsetDays;
     private final double newTaskRatio;
+    private final int reviewShiftMaxDays;
+    private final double reviewCapRatio;
 
     public DispatchService(StudyPlanMapper studyPlanMapper,
                            PlanTaskMapper planTaskMapper,
@@ -62,7 +67,9 @@ public class DispatchService {
                            PlanStateMachine stateMachine,
                            List<CapacityProvider> capacityProviders,
                            @Value("${timeplanner.plan.dispatch.start-offset-days:1}") int startOffsetDays,
-                           @Value("${timeplanner.plan.dispatch.new-task-ratio:0.8}") double newTaskRatio) {
+                           @Value("${timeplanner.plan.dispatch.new-task-ratio:0.8}") double newTaskRatio,
+                           @Value("${timeplanner.plan.dispatch.review-shift-max-days:2}") int reviewShiftMaxDays,
+                           @Value("${timeplanner.plan.dispatch.review-cap-ratio:1.2}") double reviewCapRatio) {
         this.studyPlanMapper = studyPlanMapper;
         this.planTaskMapper = planTaskMapper;
         this.treeService = treeService;
@@ -73,6 +80,8 @@ public class DispatchService {
         this.capacityProviders = capacityProviders;
         this.startOffsetDays = startOffsetDays;
         this.newTaskRatio = newTaskRatio;
+        this.reviewShiftMaxDays = reviewShiftMaxDays;
+        this.reviewCapRatio = reviewCapRatio;
     }
 
     /**
@@ -127,15 +136,50 @@ public class DispatchService {
     }
 
     /**
-     * 恢复：PAUSED → CONFIRMED，重新装填被回退的 PENDING 新知任务，
-     * 并批量复活暂停时逻辑删除的复习任务投影（复习任务日期保持原样、不参与重排）。
+     * 恢复：PAUSED → CONFIRMED。
+     * 顺序为「复活复习投影 → 统计已占用容量 → 重排新知 → 校正复习日期」：
+     * 先复活才能让新知装填避开复习已占的日容量；日期校正放在重排之后，
+     * 因为复习必须晚于源任务，而源任务的新日期由重排产生。
      */
     @Transactional(rollbackFor = Exception.class)
     public DispatchResultVO resume(StudyPlan plan) {
         StudyPlan locked = lock(plan);
         stateMachine.assertCanTransit(locked.getStatus(), StudyPlan.STATUS_CONFIRMED);
-        DispatchResultVO result = doDispatch(locked, true, resolveFrom(null));
-        dailyTaskUpsertMapper.reviveReviewProjections(locked.getId(), LocalDate.now());
+        LocalDate from = resolveFrom(null);
+        Set<Long> revived = reviveReviews(locked);
+        Map<LocalDate, Integer> baseUsage = activeUsage(locked, from);
+        DispatchResultVO result = doDispatch(locked, true, from, baseUsage);
+        alignRevivedReviews(locked, revived);
+        return result;
+    }
+
+    /**
+     * 重新排期：DELAYED 回 PENDING 后按 resume 同款流程重排，用于「截止日/每周投入改大后仍有任务装不进」。
+     * PAUSED 调用隐含恢复（状态推进 CONFIRMED），否则会与暂停「移除未来清单」的语义冲突。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO redispatch(StudyPlan plan) {
+        return redispatch(plan, null);
+    }
+
+    /** startFrom：TODAY / TOMORROW（null 走配置默认） */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO redispatch(StudyPlan plan, String startFrom) {
+        StudyPlan locked = lock(plan);
+        boolean paused = StudyPlan.STATUS_PAUSED.equals(locked.getStatus());
+        if (!paused && !StudyPlan.STATUS_CONFIRMED.equals(locked.getStatus())) {
+            throw new BizException(1009, "当前状态不支持该操作");
+        }
+        int reset = planTaskMapper.resetDelayedToPending(locked.getId(), locked.getCurrentVersion());
+        LocalDate from = resolveFrom(startFrom);
+        Set<Long> revived = paused ? reviveReviews(locked) : Set.of();
+        Map<LocalDate, Integer> baseUsage = activeUsage(locked, from);
+        DispatchResultVO result = doDispatch(locked, true, from, baseUsage);
+        if (paused) {
+            alignRevivedReviews(locked, revived);
+        }
+        log.info("[Dispatch] planId={} 重新排期：{} 条延期任务回待排，排入 {} 条",
+                locked.getId(), reset, result.dispensedCount());
         return result;
     }
 
@@ -148,7 +192,11 @@ public class DispatchService {
         log.info("[Dispatch] planId={} 已完成", locked.getId());
     }
 
-    /** 进度统计（当前版本，不含 ARCHIVED）；completionRate 为百分比 0-100 */
+    /**
+     * 进度统计（当前版本，不含 ARCHIVED）；completionRate 为百分比 0-100。
+     * 已下发按 is_review 拆分为新知/复习两格，与下发结果页的「新知排入 / 复习生成」对账；
+     * completionRate 仍按全量 done/dispensed 计算，避免拆开后与抽屉合计再次失配。
+     */
     public PlanProgressVO progress(StudyPlan plan) {
         List<PlanTask> tasks = planTaskMapper.selectList(new QueryWrapper<PlanTask>()
                 .eq("plan_id", plan.getId())
@@ -156,17 +204,34 @@ public class DispatchService {
                 .ne("status", PlanTask.STATUS_ARCHIVED));
 
         int dispensed = 0;
+        int newDispensed = 0;
+        int reviewDispensed = 0;
+        int reviewTotal = 0;
         int done = 0;
         int delayed = 0;
         int pending = 0;
         LocalDate first = null;
         LocalDate last = null;
         for (PlanTask task : tasks) {
+            boolean review = Integer.valueOf(1).equals(task.getIsReview());
+            if (review) {
+                reviewTotal++;
+            }
             if (PlanTask.STATUS_DONE.equals(task.getStatus())) {
                 done++;
                 dispensed++;
+                if (review) {
+                    reviewDispensed++;
+                } else {
+                    newDispensed++;
+                }
             } else if (PlanTask.STATUS_DISPENSED.equals(task.getStatus())) {
                 dispensed++;
+                if (review) {
+                    reviewDispensed++;
+                } else {
+                    newDispensed++;
+                }
             } else if (PlanTask.STATUS_DELAYED.equals(task.getStatus())) {
                 delayed++;
             } else if (PlanTask.STATUS_PENDING.equals(task.getStatus())) {
@@ -181,7 +246,8 @@ public class DispatchService {
         BigDecimal rate = dispensed == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(done).multiply(BigDecimal.valueOf(100))
                         .divide(BigDecimal.valueOf(dispensed), 2, RoundingMode.HALF_UP);
-        return new PlanProgressVO(tasks.size(), dispensed, done, delayed, pending, rate, first, last);
+        return new PlanProgressVO(tasks.size(), reviewTotal, dispensed, newDispensed, reviewDispensed,
+                done, delayed, pending, rate, first, last);
     }
 
     /** 下发预览（dry-run，不写库）：同一套装填与复习算法，只返回日负荷与延期预判 */
@@ -264,9 +330,13 @@ public class DispatchService {
                     plan.getDeadline(), weekMinutes, weekCap, weekTasks));
         }
 
+        // 总时长按「全部候选（含延期任务）+ 本轮复习」求和：只看 placements 会把装不进的任务排除在外
         int totalEst = 0;
         for (GreedyDispatcher.Candidate candidate : candidates) {
             totalEst += estOf(candidate.task());
+        }
+        for (ReviewGenerator.ReviewTask review : reviews) {
+            totalEst += review.estMinutes();
         }
         boolean overDeadline = totalEst > totalCap;
 
@@ -289,6 +359,14 @@ public class DispatchService {
 
     /** confirm / resume 共用的下发主流程；resume 时额外复活被暂停逻辑删除的投影 */
     private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode, LocalDate from) {
+        return doDispatch(locked, resumeMode, from, Map.of());
+    }
+
+    /**
+     * @param baseUsage 该计划在 from 之后已被占用的日容量（恢复/重排时传入，避免与已复活复习、已提前完成的任务叠车）
+     */
+    private DispatchResultVO doDispatch(StudyPlan locked, boolean resumeMode, LocalDate from,
+                                        Map<LocalDate, Integer> baseUsage) {
         LocalDate today = LocalDate.now();
         if (locked.getDeadline() == null || !locked.getDeadline().isAfter(today)) {
             throw new BizException(1012, "截止日期必须晚于今天，请先修改截止日期");
@@ -311,10 +389,10 @@ public class DispatchService {
         };
 
         GreedyDispatcher.Outcome outcome =
-                dispatcher.dispatch(candidates, capFn, budgetFn, from, locked.getDeadline());
+                dispatcher.dispatch(candidates, capFn, budgetFn, from, locked.getDeadline(), baseUsage);
 
         writePlacements(locked, outcome, resumeMode);
-        List<ReviewGenerator.ReviewTask> reviews = writeReviews(locked, outcome, resumeMode);
+        List<ReviewGenerator.ReviewTask> reviews = writeReviews(locked, outcome, resumeMode, baseUsage);
 
         advanceStatus(locked.getId(), StudyPlan.STATUS_CONFIRMED);
 
@@ -331,6 +409,111 @@ public class DispatchService {
             return LocalDate.now();
         }
         return LocalDate.now().plusDays(startOffsetDays);
+    }
+
+    /** 恢复/重排前：复活复习投影，返回被复活的复习任务 id（供复活后校正日期） */
+    private Set<Long> reviveReviews(StudyPlan plan) {
+        Set<Long> revived = new HashSet<>(dailyTaskUpsertMapper.selectRevivableReviewTaskIds(plan.getId()));
+        dailyTaskUpsertMapper.reviveReviewProjections(plan.getId(), LocalDate.now());
+        return revived;
+    }
+
+    /** 当前版本下 from 之后未删除投影的日分钟合计 */
+    private Map<LocalDate, Integer> activeUsage(StudyPlan plan, LocalDate from) {
+        Map<LocalDate, Integer> used = new HashMap<>();
+        for (DailyTaskUpsertMapper.DayUsageRow row
+                : dailyTaskUpsertMapper.selectActiveUsage(plan.getId(), plan.getCurrentVersion(), from)) {
+            used.merge(row.getDate(), row.getMinutes(), Integer::sum);
+        }
+        return used;
+    }
+
+    /**
+     * 复活后校正复习日期（保序优先于保间隔）：
+     * 第 1 轮不早于「源任务下发日 + 1」，第 i 轮不早于「第 i-1 轮 + 1」，且不早于今天；
+     * 与其他任务叠车超过 cap×review-cap-ratio 时按 review-shift-max-days 顺延；
+     * 越过截止日的轮次整轮裁掉（CUT + 删除投影），与 ReviewGenerator 丢弃越界轮次的策略一致。
+     */
+    private void alignRevivedReviews(StudyPlan plan, Set<Long> revivedIds) {
+        if (revivedIds.isEmpty()) {
+            return;
+        }
+        List<PlanTask> reviews = planTaskMapper.selectBatchIds(revivedIds);
+        List<Long> sourceIds = reviews.stream().map(PlanTask::getReviewOfTaskId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, PlanTask> sources = new HashMap<>();
+        if (!sourceIds.isEmpty()) {
+            planTaskMapper.selectBatchIds(sourceIds).forEach(task -> sources.put(task.getId(), task));
+        }
+        List<PlanTask> ordered = new ArrayList<>(reviews);
+        ordered.sort(Comparator
+                .comparingLong((PlanTask task) -> task.getReviewOfTaskId() == null ? 0L : task.getReviewOfTaskId())
+                .thenComparingInt(task -> task.getReviewRound() == null ? 0 : task.getReviewRound()));
+
+        LocalDate today = LocalDate.now();
+        Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
+        Map<LocalDate, Integer> used = activeUsage(plan, today);
+        Map<Long, LocalDate> previousRound = new HashMap<>();
+
+        for (PlanTask review : ordered) {
+            LocalDate base = review.getDispensedDate();
+            if (base == null) {
+                continue;
+            }
+            int est = estOf(review);
+            Long sourceId = review.getReviewOfTaskId();
+            LocalDate floor = previousRound.get(sourceId);
+            if (floor == null && sources.get(sourceId) != null) {
+                floor = sources.get(sourceId).getDispensedDate();
+            }
+            LocalDate target = base.isBefore(today) ? today : base;
+            if (floor != null && !target.isAfter(floor)) {
+                target = floor.plusDays(1);
+            }
+            subtractUsage(used, base, est, today);
+            int shift = 0;
+            while (!target.isAfter(plan.getDeadline())
+                    && used.getOrDefault(target, 0) + est > capFn.apply(target) * reviewCapRatio
+                    && shift < reviewShiftMaxDays) {
+                target = target.plusDays(1);
+                shift++;
+            }
+            previousRound.put(sourceId, target);
+            if (target.isAfter(plan.getDeadline())) {
+                PlanTask cut = new PlanTask();
+                cut.setId(review.getId());
+                cut.setStatus(PlanTask.STATUS_CUT);
+                planTaskMapper.updateById(cut);
+                dailyTaskUpsertMapper.logicalDeleteByPlanTaskId(review.getId());
+                log.warn("[Dispatch] 复习轮次越过截止日已裁掉：planTaskId={} 原日期={} 目标={}",
+                        review.getId(), base, target);
+                continue;
+            }
+            used.merge(target, est, Integer::sum);
+            if (target.equals(base)) {
+                continue;
+            }
+            PlanTask update = new PlanTask();
+            update.setId(review.getId());
+            update.setDispensedDate(target);
+            planTaskMapper.updateById(update);
+            dailyTaskUpsertMapper.moveProjection(review.getId(), target);
+            log.info("[Dispatch] 复习保序后移：planTaskId={} {} → {}（间隔 +{} 天）",
+                    review.getId(), base, target, ChronoUnit.DAYS.between(base, target));
+        }
+    }
+
+    /** 从日占用中扣掉某条投影（早于 from 的日期不在统计范围内） */
+    private void subtractUsage(Map<LocalDate, Integer> used, LocalDate date, int minutes, LocalDate from) {
+        if (date.isBefore(from)) {
+            return;
+        }
+        int left = used.getOrDefault(date, 0) - minutes;
+        if (left > 0) {
+            used.put(date, left);
+        } else {
+            used.remove(date);
+        }
     }
 
     private StudyPlan lock(StudyPlan plan) {
@@ -401,8 +584,9 @@ public class DispatchService {
      */
     private List<ReviewGenerator.ReviewTask> writeReviews(StudyPlan plan,
                                                          GreedyDispatcher.Outcome outcome,
-                                                         boolean reviveDeleted) {
-        Map<LocalDate, Integer> newUsed = new HashMap<>();
+                                                         boolean reviveDeleted,
+                                                         Map<LocalDate, Integer> baseUsage) {
+        Map<LocalDate, Integer> newUsed = new HashMap<>(baseUsage);
         for (GreedyDispatcher.Placement placement : outcome.placements()) {
             newUsed.merge(placement.date(), estOf(placement.task()), Integer::sum);
         }

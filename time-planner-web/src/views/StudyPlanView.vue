@@ -70,7 +70,7 @@
 
     <!-- 执行情况抽屉：不离开列表页 -->
     <el-drawer v-model="progressDrawer" title="执行情况" size="420px">
-      <PlanProgressCard v-if="progressPlan" :plan="progressPlan" />
+      <PlanProgressCard v-if="progressPlan" :plan="progressPlan" @updated="onProgressUpdated" />
     </el-drawer>
   </div>
 </template>
@@ -143,6 +143,16 @@ const enterPreviewAndConfirm = async id => {
 const openProgress = row => {
   progressPlan.value = row
   progressDrawer.value = true
+}
+
+/** 抽屉内重新排期后：刷新列表并把抽屉绑定的计划换成最新行（PAUSED 可能已推进为 CONFIRMED） */
+const onProgressUpdated = async () => {
+  const id = progressPlan.value?.id
+  await loadList()
+  const latest = plans.value.find(p => p.id === id)
+  if (latest) {
+    progressPlan.value = latest
+  }
 }
 
 const onPause = async row => {

@@ -66,9 +66,22 @@ public class GreedyDispatcher {
                             Function<LocalDate, Integer> budgetFn,
                             LocalDate from,
                             LocalDate deadline) {
+        return dispatch(candidates, capFn, budgetFn, from, deadline, Map.of());
+    }
+
+    /**
+     * @param initialUsed 该计划在 from 之后已被占用的日容量（恢复/重排时传入），
+     *                    新任务不得与已存在任务叠车
+     */
+    public Outcome dispatch(List<Candidate> candidates,
+                            Function<LocalDate, Integer> capFn,
+                            Function<LocalDate, Integer> budgetFn,
+                            LocalDate from,
+                            LocalDate deadline,
+                            Map<LocalDate, Integer> initialUsed) {
         List<Placement> placements = new ArrayList<>();
         List<PlanTask> delayed = new ArrayList<>();
-        Map<LocalDate, Integer> used = new HashMap<>();
+        Map<LocalDate, Integer> used = new HashMap<>(initialUsed);
         Map<String, LocalDate> lastSubjectDate = new HashMap<>();
 
         int soloLimit = (int) Math.ceil(candidates.size() * SOLO_RATIO);

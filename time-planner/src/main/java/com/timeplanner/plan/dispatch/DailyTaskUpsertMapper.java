@@ -72,6 +72,64 @@ public interface DailyTaskUpsertMapper {
     int reviveReviewProjections(@Param("planId") Long planId, @Param("today") LocalDate today);
 
     /**
+     * 恢复前：本次将被复活的复习任务 id（用于复活后的日期校正，避免误改从未删除的复习）。
+     * 条件与 reviveReviewProjections 保持一致。
+     */
+    @Select("""
+            SELECT DISTINCT p.id
+            FROM daily_task d
+            JOIN plan_task p ON p.id = d.plan_task_id
+            WHERE p.plan_id = #{planId} AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
+            """)
+    List<Long> selectRevivableReviewTaskIds(@Param("planId") Long planId);
+
+    /**
+     * 复习日期校正：把某计划任务的未删除投影挪到新日期（复习必须晚于源任务）。
+     * 一个 plan_task 只有一条投影，因此按 plan_task_id 整体更新即可。
+     */
+    @Update("""
+            UPDATE daily_task
+               SET task_date = #{taskDate}, updated_at = NOW()
+             WHERE plan_task_id = #{planTaskId} AND deleted = 0
+            """)
+    int moveProjection(@Param("planTaskId") Long planTaskId, @Param("taskDate") LocalDate taskDate);
+
+    /** 复习轮次越过截止日：整轮裁掉，删除该计划任务的全部未删除投影 */
+    @Update("""
+            UPDATE daily_task
+               SET deleted = 1, updated_at = NOW()
+             WHERE plan_task_id = #{planTaskId} AND deleted = 0
+            """)
+    int logicalDeleteByPlanTaskId(@Param("planTaskId") Long planTaskId);
+
+    /**
+     * 恢复/重排前统计已占用容量：当前版本在 fromDate 之后未删除投影的日分钟合计。
+     * MyBatis 注解 SQL 不能直接映射 Map<LocalDate,Integer>，返回行记录由 service 转 Map。
+     */
+    @Select("""
+            SELECT d.task_date AS date, SUM(d.est_minutes) AS minutes
+            FROM daily_task d
+            JOIN plan_task p ON p.id = d.plan_task_id
+            WHERE p.plan_id = #{planId} AND p.version = #{version}
+              AND d.deleted = 0 AND d.task_date >= #{fromDate}
+            GROUP BY d.task_date
+            """)
+    List<DayUsageRow> selectActiveUsage(@Param("planId") Long planId,
+                                        @Param("version") Integer version,
+                                        @Param("fromDate") LocalDate fromDate);
+
+    /** 日占用行记录（MyBatis 按 setter 映射，不用 record 避免依赖构造参数名） */
+    class DayUsageRow {
+        private LocalDate date;
+        private int minutes;
+
+        public LocalDate getDate() { return date; }
+        public void setDate(LocalDate date) { this.date = date; }
+        public int getMinutes() { return minutes; }
+        public void setMinutes(int minutes) { this.minutes = minutes; }
+    }
+
+    /**
      * 00:30 补发：查询「今天应发但清单里缺失」的计划任务。
      * 只补当天（dispensed_date = date）；PAUSED/COMPLETED 计划不补；历史漏发不追补。
      * sort_order 直接按 priority × 100 + 阶段序号 × 10 计算，免去额外查阶段表。

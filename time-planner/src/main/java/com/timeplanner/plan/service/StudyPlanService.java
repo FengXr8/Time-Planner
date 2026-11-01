@@ -203,6 +203,38 @@ public class StudyPlanService {
         return dispatchService.resume(getOwned(userId, id));
     }
 
+    /**
+     * 已确认/已暂停计划的参数调整：只写主表，不触发重排。
+     * 调整后由前端再调 redispatch 让延期任务重新装填。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PlanDetailVO updateParams(Long userId, Long id, PlanParamsUpdateRequest req) {
+        StudyPlan plan = getOwned(userId, id);
+        if (!StudyPlan.STATUS_CONFIRMED.equals(plan.getStatus())
+                && !StudyPlan.STATUS_PAUSED.equals(plan.getStatus())) {
+            throw new BizException(1009, "仅已确认或已暂停的计划支持调整参数");
+        }
+        if (req.getDeadline() == null && req.getWeeklyHours() == null) {
+            throw new BizException(1013, "请至少修改截止日期或每周投入中的一项");
+        }
+        StudyPlan meta = new StudyPlan();
+        meta.setId(plan.getId());
+        if (req.getDeadline() != null) {
+            meta.setDeadline(req.getDeadline());
+        }
+        if (req.getWeeklyHours() != null) {
+            meta.setWeeklyHours(req.getWeeklyHours());
+        }
+        studyPlanMapper.updateById(meta);
+        return detail(userId, id);
+    }
+
+    /** 重新排期：延期任务回待排后重排；PAUSED 调用隐含恢复（状态推进 CONFIRMED） */
+    @Transactional(rollbackFor = Exception.class)
+    public DispatchResultVO redispatch(Long userId, Long id, String startFrom) {
+        return dispatchService.redispatch(getOwned(userId, id), startFrom);
+    }
+
     /** 完成：CONFIRMED/PAUSED → COMPLETED */
     @Transactional(rollbackFor = Exception.class)
     public void complete(Long userId, Long id) {

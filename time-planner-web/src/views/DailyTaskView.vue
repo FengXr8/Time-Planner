@@ -82,7 +82,7 @@
               跳过
             </el-button>
             <el-button v-else link type="primary" size="small" @click="onRestore(row)">
-              恢复
+              取消跳过
             </el-button>
             <el-button
               v-if="row.status === 'DONE'"

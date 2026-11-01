@@ -4,6 +4,7 @@ import com.timeplanner.annotation.RequirePermission;
 import com.timeplanner.common.Result;
 import com.timeplanner.plan.dto.PlanCreateRequest;
 import com.timeplanner.plan.dto.PlanDetailVO;
+import com.timeplanner.plan.dto.PlanParamsUpdateRequest;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
@@ -104,6 +105,25 @@ public class StudyPlanController {
     public Result<DispatchResultVO> resume(@RequestAttribute("currentUserId") Long userId,
                                            @PathVariable Long id) {
         return Result.ok(studyPlanService.resume(userId, id));
+    }
+
+    /** 参数调整：CONFIRMED / PAUSED 可改 deadline / weeklyHours，只写主表不重排 */
+    @PutMapping("/{id}/params")
+    @RequirePermission("plan:edit")
+    public Result<PlanDetailVO> updateParams(@RequestAttribute("currentUserId") Long userId,
+                                             @PathVariable Long id,
+                                             @Valid @RequestBody PlanParamsUpdateRequest req) {
+        return Result.ok(studyPlanService.updateParams(userId, id, req));
+    }
+
+    /** 重新排期：延期任务回待排后重排；PAUSED 调用隐含恢复；startFrom 可选 TODAY/TOMORROW */
+    @PostMapping("/{id}/redispatch")
+    @RequirePermission("plan:edit")
+    public Result<DispatchResultVO> redispatch(@RequestAttribute("currentUserId") Long userId,
+                                               @PathVariable Long id,
+                                               @RequestBody(required = false) Map<String, String> body) {
+        String startFrom = body != null ? body.get("startFrom") : null;
+        return Result.ok(studyPlanService.redispatch(userId, id, startFrom));
     }
 
     /** 完成：CONFIRMED/PAUSED → COMPLETED */
