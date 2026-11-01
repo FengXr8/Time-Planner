@@ -36,7 +36,7 @@ class ReviewGeneratorTest {
     }
 
     @Test
-    @DisplayName("SRC=60 时复习时长 max(30,⌊60×25%⌋)=15，间隔按剩余 30 天取 [1,3,7]")
+    @DisplayName("SRC=60 时复习时长 min(30,⌊60×25%⌋)=15，间隔按剩余 30 天取 [1,3,7]")
     void threeRoundsForThirtyDaysLeft() {
         ReviewGenerator generator = new ReviewGenerator(2, 1.2);
         LocalDate deadline = sourceDate.plusDays(30);

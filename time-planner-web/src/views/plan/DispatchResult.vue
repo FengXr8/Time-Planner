@@ -38,12 +38,7 @@
         <span v-if="plan.deadline">（截止日 {{ plan.deadline }}）</span>
       </div>
 
-      <!-- 负荷热力条（由发放预览/进度数据驱动，E5 起接入） -->
-      <div v-if="preview && preview.days && preview.days.length" class="heat-section">
-        <div class="section-title">每日负荷预览</div>
-        <LoadHeatBar :days="preview.days" />
-      </div>
-
+      <!-- 每日负荷预览已在下发前弹窗展示，此处不再重复 -->
       <div v-if="result.delayedTasks && result.delayedTasks.length" class="delayed-section">
         <div class="section-title">
           延期任务（{{ result.delayedTasks.length }} 条，截止日前装不下，建议延长截止日）
@@ -70,13 +65,10 @@
 
 <script setup>
 import { useRouter } from 'vue-router'
-import LoadHeatBar from './LoadHeatBar.vue'
 
 const props = defineProps({
   plan: { type: Object, required: true },
-  result: { type: Object, required: true },
-  /** 负荷预览（可选，来自 dispatch-preview） */
-  preview: { type: Object, default: null }
+  result: { type: Object, required: true }
 })
 const emit = defineEmits(['back'])
 

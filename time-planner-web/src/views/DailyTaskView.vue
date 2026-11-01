@@ -73,7 +73,7 @@
         <el-table-column label="操作" width="280">
           <template #default="{ row }">
             <el-button
-              v-if="row.status !== 'SKIPPED'"
+              v-if="row.status !== 'SKIPPED' && row.status !== 'DONE'"
               link
               type="info"
               size="small"
@@ -81,7 +81,7 @@
             >
               跳过
             </el-button>
-            <el-button v-else link type="primary" size="small" @click="onRestore(row)">
+            <el-button v-else-if="row.status === 'SKIPPED'" link type="primary" size="small" @click="onRestore(row)">
               取消跳过
             </el-button>
             <el-button

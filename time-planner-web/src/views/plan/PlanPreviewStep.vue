@@ -297,15 +297,17 @@ const goAdjust = () => {
   ElMessage.info('请在上方「计划参数」调整截止日期或每周可投入，保存后再次预览')
 }
 
-/** 二次确认：按所选起始日生成每日清单与复习任务，进入结果页 */
+/** 二次确认：任务树与参数已在 openPreview 保存，直接按所选起始日下发 */
 const doConfirm = async () => {
   dispatching.value = true
   try {
-    const plan = await updatePlanTree(props.plan.id, buildPayload())
     const result = await confirmPlan(props.plan.id, startFrom.value)
     previewDialog.value = false
     ElMessage.success(`已下发 ${result.dispensedCount} 条任务`)
-    emit('dispatched', { plan, result })
+    emit('dispatched', {
+      plan: { ...props.plan, deadline: meta.deadline, weeklyHours: meta.weeklyHours },
+      result
+    })
   } catch {
     /* 拦截器已提示 */
   } finally {

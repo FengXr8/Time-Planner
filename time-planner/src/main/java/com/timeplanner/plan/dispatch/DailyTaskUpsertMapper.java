@@ -57,17 +57,20 @@ public interface DailyTaskUpsertMapper {
      * 因此按「已 DISPENSED 的 is_review=1 任务」批量复活。
      * 暂停跨天后原日期可能已是过去：统一顺延到今天，并同步 plan_task.dispensed_date，
      * 避免旧日期冒出 TODO、也避免打卡统计与计划任务日期脱节。
+     * 只处理当前版本：replan 后旧版本复习不应被复活。
      */
     @Update("""
             UPDATE daily_task d
               JOIN plan_task p ON p.id = d.plan_task_id
+              JOIN study_plan sp ON sp.id = p.plan_id
                SET d.deleted = 0,
                    d.task_date = GREATEST(d.task_date, #{today}),
                    d.status = 'TODO',
                    d.completed_at = NULL,
                    d.updated_at = NOW(),
                    p.dispensed_date = GREATEST(p.dispensed_date, #{today})
-             WHERE p.plan_id = #{planId} AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
+             WHERE p.plan_id = #{planId} AND p.version = sp.current_version
+               AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
             """)
     int reviveReviewProjections(@Param("planId") Long planId, @Param("today") LocalDate today);
 
@@ -79,7 +82,9 @@ public interface DailyTaskUpsertMapper {
             SELECT DISTINCT p.id
             FROM daily_task d
             JOIN plan_task p ON p.id = d.plan_task_id
-            WHERE p.plan_id = #{planId} AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
+            JOIN study_plan sp ON sp.id = p.plan_id
+            WHERE p.plan_id = #{planId} AND p.version = sp.current_version
+              AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
             """)
     List<Long> selectRevivableReviewTaskIds(@Param("planId") Long planId);
 

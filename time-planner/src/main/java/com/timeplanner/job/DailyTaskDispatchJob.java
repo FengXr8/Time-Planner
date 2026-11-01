@@ -8,8 +8,9 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 
 /**
- * 每日清单定时生成骨架：每天 00:30（Asia/Shanghai）触发生成器
- * 具体下发逻辑在 DailyTaskDispatchService，当前为 NoOp（模块 E 接入后替换）
+ * 每日清单定时补发：每天 00:30（Asia/Shanghai）触发
+ * 具体逻辑在 DailyTaskDispatchService：补发当天应发但清单缺失的计划任务投影，
+ * PAUSED/COMPLETED 计划跳过，历史漏发不追补
  */
 @Slf4j
 @Component
