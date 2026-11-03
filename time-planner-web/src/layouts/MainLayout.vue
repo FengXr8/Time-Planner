@@ -18,6 +18,10 @@
           <el-icon><List /></el-icon>
           <span>每日清单</span>
         </el-menu-item>
+        <el-menu-item v-if="store.hasPermission('task:view')" index="/daily-calendar">
+          <el-icon><Calendar /></el-icon>
+          <span>打卡月历</span>
+        </el-menu-item>
         <el-menu-item index="/study-plan">
           <el-icon><Notebook /></el-icon>
           <span>学习计划</span>
@@ -72,6 +76,7 @@ const TITLE_MAP = {
   '/dashboard': '首页',
   '/time-block': '时间记录',
   '/daily-task': '每日清单',
+  '/daily-calendar': '打卡月历',
   '/study-plan': '学习计划',
   '/stats': '统计分析',
   '/admin/users': '账号管理'

@@ -6,6 +6,9 @@ export const listDailyTasks = date => request.get('/daily-tasks', { params: { da
 /** 当日完成率 + 当前连续天数 + 近 7 天历史 */
 export const getDailyStats = date => request.get('/daily-tasks/stats', { params: { date } })
 
+/** 打卡月历：当月任务明细（month 格式 yyyy-MM） */
+export const getDailyCalendar = month => request.get('/daily-tasks/calendar', { params: { month } })
+
 /** 新增手工任务 */
 export const createDailyTask = data => request.post('/daily-tasks', data)
 

@@ -29,6 +29,12 @@ const routes = [
         meta: { title: '每日清单', icon: 'List', permission: 'task:view' }
       },
       {
+        path: 'daily-calendar',
+        name: 'daily-calendar',
+        component: () => import('../views/DailyCalendarView.vue'),
+        meta: { title: '打卡月历', icon: 'Calendar', permission: 'task:view' }
+      },
+      {
         path: 'study-plan',
         name: 'study-plan',
         component: () => import('../views/StudyPlanView.vue'),

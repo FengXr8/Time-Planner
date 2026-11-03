@@ -1,7 +1,7 @@
 package com.timeplanner.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.timeplanner.common.BizException;
+import com.timeplanner.dto.DailyCalendarVO;
 import com.timeplanner.dto.DailyDayStatVO;
 import com.timeplanner.dto.DailyStatsVO;
 import com.timeplanner.dto.DailyTaskRequest;
@@ -15,8 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 每日清单服务（模块 C）
@@ -41,13 +44,36 @@ public class DailyTaskService {
         this.planTaskMapper = planTaskMapper;
     }
 
-    /** 按日期查询（手工在前按排序号，计划任务同样按排序号） */
+    /** 按日期查询（手工在前按排序号，计划任务同样按排序号）；join 带出来源计划信息供卡片副标题显示 */
     public List<DailyTaskVO> list(Long userId, LocalDate date) {
-        return dailyTaskMapper.selectList(new QueryWrapper<DailyTask>()
-                        .eq("user_id", userId)
-                        .eq("task_date", date)
-                        .orderByAsc("sort_order", "id"))
-                .stream().map(this::toVO).toList();
+        return dailyTaskMapper.listByDate(userId, date);
+    }
+
+    /** 打卡月历：当月任务明细，月历网格与逐行视图由前端从同一份数据派生 */
+    public DailyCalendarVO calendar(Long userId, String month) {
+        if (month == null || !month.matches("\\d{4}-\\d{2}")) {
+            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
+        }
+        YearMonth ym;
+        try {
+            ym = YearMonth.parse(month);
+        } catch (Exception e) {
+            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
+        }
+
+        List<DailyTaskVO> tasks = dailyTaskMapper.listByRange(userId, ym.atDay(1), ym.atEndOfMonth());
+        Map<LocalDate, List<DailyTaskVO>> byDate = new TreeMap<>();
+        tasks.forEach(t -> byDate.computeIfAbsent(t.getTaskDate(), k -> new ArrayList<>()).add(t));
+
+        DailyCalendarVO vo = new DailyCalendarVO();
+        vo.setMonth(month);
+        vo.setDays(byDate.entrySet().stream().map(e -> {
+            DailyCalendarVO.DayTasks day = new DailyCalendarVO.DayTasks();
+            day.setDate(e.getKey());
+            day.setTasks(e.getValue());
+            return day;
+        }).toList());
+        return vo;
     }
 
     /** 新增手工任务 */

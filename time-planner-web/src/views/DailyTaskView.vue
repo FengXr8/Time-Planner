@@ -1,107 +1,84 @@
 <template>
-  <div>
-    <h3 class="page-title">每日清单</h3>
-
+  <div class="daily-page">
     <el-alert v-if="isFuture" type="info" show-icon :closable="false"
               title="这是未来日期的任务，勾选表示已提前完成；补记时间将记到今天"
               style="margin-bottom: 12px" />
 
-    <!-- 日期切换 + 当日统计 + 近 7 天 -->
-    <el-card shadow="never" style="margin-bottom: 16px">
-      <div class="toolbar">
+    <!-- 概览卡：日期胶囊 + 完成率环 + 时长负荷 + 连续打卡 -->
+    <div class="overview">
+      <div class="nav">
+        <el-button circle @click="shiftDate(-1)">
+          <el-icon><ArrowLeft /></el-icon>
+        </el-button>
+        <div class="date-pill">
+          <div class="dp-md">{{ date.substring(5) }}</div>
+          <div class="dp-wd">{{ weekdayOf(date) }}</div>
+        </div>
+        <el-button circle @click="shiftDate(1)">
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
+        <el-button v-if="date !== todayStr()" size="small" round @click="goToday">今天</el-button>
         <el-date-picker
           v-model="date"
           type="date"
           value-format="YYYY-MM-DD"
-          style="width: 160px"
+          style="width: 140px"
+          :clearable="false"
           @change="reload"
         />
-        <div class="stats">
-          <span>完成 <b>{{ today.done }} / {{ today.total }}</b></span>
-          <el-divider direction="vertical" />
-          <span>完成率 <b>{{ rateText }}</b></span>
-          <el-divider direction="vertical" />
-          <span>连续打卡 <b>{{ stats.currentStreak || 0 }}</b> 天</span>
+      </div>
+
+      <div class="ring-box">
+        <svg viewBox="0 0 84 84" class="ring">
+          <circle cx="42" cy="42" r="36" class="ring-bg" />
+          <circle cx="42" cy="42" r="36" class="ring-val" :stroke-dasharray="ringDash" />
+        </svg>
+        <div class="ring-text">
+          <div class="ring-num">{{ today.completionRate ?? 0 }}<span class="ring-unit">%</span></div>
+          <div class="ring-label">完成率</div>
         </div>
-        <div class="spacer" />
-        <el-button type="primary" @click="openCreate">新增任务</el-button>
       </div>
 
-      <div class="week">
-        <el-tooltip v-for="d in stats.history" :key="d.date" :content="tipOf(d)" placement="top">
-          <div class="dot-wrap">
-            <span class="dot" :class="dotClass(d)" />
-            <span class="dot-date">{{ shortDate(d.date) }}</span>
-          </div>
-        </el-tooltip>
+      <div class="load">
+        <div class="load-nums">
+          预计 <b>{{ loadStat.total }}</b> · 已完成 <b>{{ loadStat.done }}</b> · 剩余
+          <b>{{ loadStat.remain }}</b> 分钟
+        </div>
+        <div class="load-bar">
+          <div class="load-fill" :style="{ width: loadPercent + '%' }" />
+        </div>
+        <div class="load-done">{{ today.done || 0 }}/{{ today.total || 0 }} 项</div>
       </div>
-    </el-card>
 
-    <!-- 当日清单 -->
-    <el-card shadow="never">
-      <el-table v-loading="loading" :data="list" style="width: 100%">
-        <el-table-column label="完成" width="70">
-          <template #default="{ row }">
-            <el-checkbox
-              :model-value="row.status === 'DONE'"
-              :disabled="row.status === 'SKIPPED'"
-              @change="v => onToggle(row, v)"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="任务" min-width="220">
-          <template #default="{ row }">
-            <span :class="{ done: row.status === 'DONE', skipped: row.status === 'SKIPPED' }">
-              {{ row.title }}
-            </span>
-            <el-tag v-if="row.source === 'PLAN'" size="small" effect="plain" style="margin-left: 8px">
-              计划
-            </el-tag>
-            <el-tag v-if="row.status === 'SKIPPED'" size="small" type="info" style="margin-left: 8px">
-              已跳过
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="预估" width="100">
-          <template #default="{ row }">
-            {{ row.estMinutes ? row.estMinutes + ' 分钟' : '—' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="优先级" width="90">
-          <template #default="{ row }">{{ priorityText(row.priority) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="280">
-          <template #default="{ row }">
-            <el-button
-              v-if="row.status !== 'SKIPPED' && row.status !== 'DONE'"
-              link
-              type="info"
-              size="small"
-              @click="onSkip(row)"
-            >
-              跳过
-            </el-button>
-            <el-button v-else-if="row.status === 'SKIPPED'" link type="primary" size="small" @click="onRestore(row)">
-              取消跳过
-            </el-button>
-            <el-button
-              v-if="row.status === 'DONE'"
-              link
-              type="success"
-              size="small"
-              @click="openRecord(row)"
-            >
-              {{ recordedBlocks[row.id] ? '编辑补记' : '补记时间' }}
-            </el-button>
-            <template v-if="row.source === 'MANUAL'">
-              <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" size="small" @click="onDelete(row)">删除</el-button>
-            </template>
-          </template>
-        </el-table-column>
-        <template #empty>这一天还没有任务，点右上角「新增任务」开始</template>
-      </el-table>
-    </el-card>
+      <div class="streak">
+        <span class="streak-fire">🔥</span>
+        <div>
+          <div class="streak-num">{{ stats.currentStreak || 0 }} 天</div>
+          <div class="streak-label">连续打卡</div>
+        </div>
+      </div>
+
+      <div class="spacer" />
+      <el-button type="primary" round @click="openCreate">
+        <el-icon style="margin-right: 4px"><Plus /></el-icon>新增任务
+      </el-button>
+    </div>
+
+    <!-- 近 7 天可点条 + 月视图入口 -->
+    <WeekStrip :history="stats.history" :current="date" @select="onSelectDate" @open-month="goCalendar" />
+
+    <!-- 任务卡片（按来源分组） -->
+    <TaskCardList
+      :tasks="list"
+      :loading="loading"
+      :recorded-blocks="recordedBlocks"
+      @toggle="onToggle"
+      @skip="onSkip"
+      @restore="onRestore"
+      @record="openRecord"
+      @edit="openEdit"
+      @delete="onDelete"
+    />
 
     <!-- 新增 / 编辑 -->
     <el-dialog v-model="dialog" :title="editingId ? '编辑任务' : '新增任务'" width="420px">
@@ -183,7 +160,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listDailyTasks,
@@ -204,8 +181,8 @@ import {
   validateRecordForm,
   buildTimeBlockPayload
 } from '../utils/taskTimeRecord'
-
-const PRIORITY_TEXT = { 1: '核心', 2: '重要', 3: '可选' }
+import WeekStrip from './daily/WeekStrip.vue'
+import TaskCardList from './daily/TaskCardList.vue'
 
 const pad = n => String(n).padStart(2, '0')
 const todayStr = () => {
@@ -213,12 +190,16 @@ const todayStr = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const weekdayOf = d => WEEK[new Date(`${d}T00:00:00`).getDay()]
+
 /** 支持从下发结果页跳转：/daily-task?date=yyyy-MM-dd，非法或缺失回退今天 */
 const resolveInitialDate = () => {
   const query = useRoute().query.date
   return typeof query === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query) ? query : todayStr()
 }
 
+const router = useRouter()
 const date = ref(resolveInitialDate())
 const list = ref([])
 const stats = ref({ todayStats: {}, currentStreak: 0, history: [] })
@@ -239,25 +220,46 @@ const editingBlockId = ref(null)
 const store = useUserStore()
 
 const today = computed(() => stats.value.todayStats || {})
-const rateText = computed(() => `${today.value.completionRate ?? 0}%`)
 const isFuture = computed(() => date.value > todayStr())
 
-function priorityText(p) {
-  return PRIORITY_TEXT[p] || '—'
+/** 时长负荷：预计 / 已完成 / 剩余（分钟），由当日任务列表前端自算 */
+const loadStat = computed(() => {
+  const total = list.value.reduce((s, t) => s + (t.estMinutes || 0), 0)
+  const done = list.value
+    .filter(t => t.status === 'DONE')
+    .reduce((s, t) => s + (t.estMinutes || 0), 0)
+  return { total, done, remain: Math.max(total - done, 0) }
+})
+const loadPercent = computed(() =>
+  loadStat.value.total ? Math.round((loadStat.value.done / loadStat.value.total) * 100) : 0
+)
+
+/** 完成率进度环：r=36，周长约 226.2 */
+const RING_C = 2 * Math.PI * 36
+const ringDash = computed(() => {
+  const rate = Number(today.value.completionRate ?? 0)
+  return `${(Math.min(rate, 100) / 100) * RING_C} ${RING_C}`
+})
+
+function shiftDate(n) {
+  const d = new Date(`${date.value}T00:00:00`)
+  d.setDate(d.getDate() + n)
+  date.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  reload()
 }
 
-function shortDate(d) {
-  return String(d || '').substring(5)
+function goToday() {
+  date.value = todayStr()
+  reload()
 }
 
-function dotClass(d) {
-  if (!d || !d.total) return 'none'
-  return d.success ? 'ok' : 'bad'
+function onSelectDate(d) {
+  date.value = d
+  reload()
 }
 
-function tipOf(d) {
-  if (!d || !d.total) return `${d.date} 无任务`
-  return `${d.date} 完成 ${d.done}/${d.total}${d.success ? '（达标）' : ''}`
+function goCalendar() {
+  router.push('/daily-calendar')
 }
 
 async function reload() {
@@ -336,7 +338,7 @@ async function submit() {
   }
 }
 
-/** 勾选即打卡，取消勾选即撤销（≤ 2 次点击） */
+/** 点圆圈即打卡 / 撤销（≤ 2 次点击） */
 async function onToggle(row, checked) {
   await changeDailyTaskStatus(row.id, checked ? 'DONE' : 'TODO')
   await reload()
@@ -404,61 +406,131 @@ onMounted(reload)
 </script>
 
 <style scoped>
-.toolbar {
+.daily-page {
+  max-width: 1080px;
+}
+.overview {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 28px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 10px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
 }
-.stats {
-  font-size: 13px;
-  color: #606266;
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.stats b {
+.date-pill {
+  text-align: center;
+  min-width: 64px;
+}
+.dp-md {
+  font-size: 22px;
+  font-weight: 700;
   color: #303133;
+  line-height: 1.2;
 }
-.spacer {
-  flex: 1;
-}
-.week {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid #f2f2f2;
-}
-.dot-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  cursor: default;
-}
-.dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #dcdfe6;
-}
-.dot.ok {
-  background: #67c23a;
-}
-.dot.bad {
-  background: #f56c6c;
-}
-.dot.none {
-  background: #dcdfe6;
-}
-.dot-date {
+.dp-wd {
   font-size: 12px;
   color: #909399;
 }
-.done {
-  text-decoration: line-through;
+.ring-box {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  flex-shrink: 0;
+}
+.ring {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.ring-bg {
+  fill: none;
+  stroke: #ebeef5;
+  stroke-width: 8;
+}
+.ring-val {
+  fill: none;
+  stroke: #409eff;
+  stroke-width: 8;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.3s;
+}
+.ring-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.ring-num {
+  font-size: 18px;
+  font-weight: 700;
+  color: #409eff;
+  line-height: 1;
+}
+.ring-unit {
+  font-size: 11px;
+}
+.ring-label {
+  font-size: 11px;
+  color: #909399;
+  margin-top: 2px;
+}
+.load {
+  min-width: 200px;
+}
+.load-nums {
+  font-size: 13px;
+  color: #606266;
+}
+.load-nums b {
+  color: #303133;
+}
+.load-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: #f0f2f5;
+  margin: 8px 0 6px;
+  overflow: hidden;
+}
+.load-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #67c23a, #85ce61);
+  transition: width 0.3s;
+}
+.load-done {
+  font-size: 12px;
   color: #909399;
 }
-.skipped {
-  color: #c0c4cc;
+.streak {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.streak-fire {
+  font-size: 26px;
+}
+.streak-num {
+  font-size: 17px;
+  font-weight: 700;
+  color: #e6a23c;
+  line-height: 1.2;
+}
+.streak-label {
+  font-size: 12px;
+  color: #909399;
+}
+.spacer {
+  flex: 1;
 }
 .unit {
   margin-left: 8px;

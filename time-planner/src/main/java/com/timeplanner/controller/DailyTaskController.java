@@ -2,6 +2,7 @@ package com.timeplanner.controller;
 
 import com.timeplanner.annotation.RequirePermission;
 import com.timeplanner.common.Result;
+import com.timeplanner.dto.DailyCalendarVO;
 import com.timeplanner.dto.DailyStatsVO;
 import com.timeplanner.dto.DailyTaskRequest;
 import com.timeplanner.dto.DailyTaskStatusRequest;
@@ -45,6 +46,14 @@ public class DailyTaskController {
             @RequestAttribute("currentUserId") Long userId,
             @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate date) {
         return Result.ok(dailyTaskService.stats(userId, date == null ? LocalDate.now() : date));
+    }
+
+    /** 打卡月历：当月任务明细（month 格式 yyyy-MM），月历网格与逐行视图共用 */
+    @GetMapping("/calendar")
+    @RequirePermission("task:view")
+    public Result<DailyCalendarVO> calendar(@RequestAttribute("currentUserId") Long userId,
+                                            @RequestParam String month) {
+        return Result.ok(dailyTaskService.calendar(userId, month));
     }
 
     /** 新增手工任务 */
