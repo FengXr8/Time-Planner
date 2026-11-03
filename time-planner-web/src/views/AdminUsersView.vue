@@ -42,10 +42,11 @@
         <el-table-column label="注册时间" width="180">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column v-if="canEdit" label="操作" width="160">
+        <el-table-column v-if="canEdit" label="操作" width="210">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button link type="warning" size="small" @click="openReset(row)">重置密码</el-button>
+            <el-button link type="danger" size="small" @click="confirmDelete(row)">删除</el-button>
           </template>
         </el-table-column>
         <el-empty v-if="!loading && list.length === 0" description="暂无数据" />
@@ -101,10 +102,10 @@
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { me } from '../api/auth'
 import { useUserStore } from '../stores/user'
-import { createAccount, listRoles, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
+import { createAccount, deleteAccount, listRoles, listUsers, resetAccountPassword, updateAccount } from '../api/admin'
 
 const store = useUserStore()
 const canEdit = computed(() => store.hasPermission('user:edit'))
@@ -230,6 +231,26 @@ function openReset(row) {
   Object.assign(resetForm, { id: row.id, username: row.username, password: '' })
   resetVisible.value = true
   nextTick(() => resetFormRef.value?.clearValidate())
+}
+
+async function confirmDelete(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除账号「${row.username}」吗？删除后该账号将无法登录，此操作不可恢复。`,
+      '删除账号',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
+    )
+  } catch {
+    // 用户取消
+    return
+  }
+  try {
+    await deleteAccount(row.id)
+    ElMessage.success('账号已删除')
+    await load()
+  } catch {
+    // 错误提示由 request 拦截器统一弹出
+  }
 }
 
 async function submitReset() {

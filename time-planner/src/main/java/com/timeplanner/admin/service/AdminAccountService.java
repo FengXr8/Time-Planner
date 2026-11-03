@@ -97,6 +97,20 @@ public class AdminAccountService {
         userMapper.updateById(user);
     }
 
+    /** 删除账号：先删角色绑定再删用户，防呆不允许删除当前登录账号 */
+    @Transactional
+    public void delete(Long id, Long currentUserId) {
+        User user = userMapper.selectById(id);
+        if (user == null) {
+            throw new IllegalArgumentException("账号不存在");
+        }
+        if (id.equals(currentUserId)) {
+            throw new IllegalArgumentException("不能删除当前登录账号");
+        }
+        userRoleMapper.delete(new QueryWrapper<UserRole>().eq("user_id", id));
+        userMapper.deleteById(id);
+    }
+
     private void bindRoles(Long userId, List<String> roleCodes) {
         List<Role> roles = roleMapper.selectList(new QueryWrapper<Role>().in("code", roleCodes));
         for (Role role : roles) {

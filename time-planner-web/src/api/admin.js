@@ -14,3 +14,6 @@ export const updateAccount = (id, data) => request.put(`/admin/accounts/${id}`, 
 
 /** 重置账号密码（需 user:edit 权限） */
 export const resetAccountPassword = (id, data) => request.put(`/admin/accounts/${id}/password`, data)
+
+/** 删除账号（需 user:edit 权限） */
+export const deleteAccount = id => request.delete(`/admin/accounts/${id}`)

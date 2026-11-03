@@ -8,6 +8,7 @@ import com.timeplanner.annotation.RequirePermission;
 import com.timeplanner.common.Result;
 import com.timeplanner.entity.Role;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -65,6 +66,15 @@ public class AdminAccountController {
     public Result<Void> resetPassword(@PathVariable Long id,
                                       @Valid @RequestBody AdminResetPasswordRequest req) {
         adminAccountService.resetPassword(id, req.getPassword());
+        return Result.ok();
+    }
+
+    /** 删除账号 */
+    @DeleteMapping("/accounts/{id}")
+    @RequirePermission("user:edit")
+    public Result<Void> delete(@PathVariable Long id,
+                               @RequestAttribute("currentUserId") Long currentUserId) {
+        adminAccountService.delete(id, currentUserId);
         return Result.ok();
     }
 
