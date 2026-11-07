@@ -157,6 +157,7 @@ class DailyTaskServiceTest {
     void statusMachineMaintainsCompletedAt() {
         DailyTask task = task(16L, USER_ID, today, DailyTask.SOURCE_MANUAL);
         when(dailyTaskMapper.selectById(16L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(any(), any(), any(), any())).thenReturn(1);
 
         service.changeStatus(USER_ID, 16L, DailyTask.STATUS_DONE);
         assertThat(task.getCompletedAt()).isNotNull();
@@ -173,7 +174,10 @@ class DailyTaskServiceTest {
     void planTaskStatusFeedback() {
         DailyTask task = task(18L, USER_ID, today, DailyTask.SOURCE_PLAN);
         task.setPlanTaskId(50L);
+        PlanTask planTask = planTask(50L, PlanTask.STATUS_DISPENSED);
         when(dailyTaskMapper.selectById(18L)).thenReturn(task);
+        when(planTaskMapper.selectById(50L)).thenReturn(planTask);
+        when(dailyTaskMapper.updateActiveStatus(any(), any(), any(), any())).thenReturn(1);
 
         service.changeStatus(USER_ID, 18L, DailyTask.STATUS_DONE);
         verify(planTaskMapper).updateStatusByDailyTask(50L, PlanTask.STATUS_DONE);
@@ -186,10 +190,26 @@ class DailyTaskServiceTest {
     }
 
     @Test
+    @DisplayName("D2#9 回归：历史版本 ARCHIVED 任务不被每日清单状态改回活动状态")
+    void archivedPlanTaskIsNotReactivatedByFeedback() {
+        DailyTask task = task(20L, USER_ID, today, DailyTask.SOURCE_PLAN);
+        task.setPlanTaskId(51L);
+        when(dailyTaskMapper.selectById(20L)).thenReturn(task);
+        when(planTaskMapper.selectById(51L)).thenReturn(planTask(51L, PlanTask.STATUS_ARCHIVED));
+        when(dailyTaskMapper.updateActiveStatus(any(), any(), any(), any())).thenReturn(1);
+
+        service.changeStatus(USER_ID, 20L, DailyTask.STATUS_DONE);
+
+        verify(planTaskMapper, never()).updateStatusByDailyTask(any(), any());
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
     @DisplayName("T19 手工任务不回写 plan_task")
     void manualTaskDoesNotFeedback() {
         DailyTask task = task(19L, USER_ID, today, DailyTask.SOURCE_MANUAL);
         when(dailyTaskMapper.selectById(19L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(any(), any(), any(), any())).thenReturn(1);
 
         service.changeStatus(USER_ID, 19L, DailyTask.STATUS_DONE);
 
@@ -250,6 +270,13 @@ class DailyTaskServiceTest {
         task.setStatus(DailyTask.STATUS_TODO);
         task.setSortOrder(0);
         return task;
+    }
+
+    private PlanTask planTask(Long id, String status) {
+        PlanTask planTask = new PlanTask();
+        planTask.setId(id);
+        planTask.setStatus(status);
+        return planTask;
     }
 
     private DailyDayStatVO dayStat(LocalDate date, int total, int done, boolean success) {

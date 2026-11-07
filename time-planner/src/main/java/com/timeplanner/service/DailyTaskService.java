@@ -138,12 +138,19 @@ public class DailyTaskService {
         DailyTask task = getOwned(userId, id);
         task.setStatus(status);
         task.setCompletedAt(DailyTask.STATUS_DONE.equals(status) ? LocalDateTime.now() : null);
-        dailyTaskMapper.updateById(task);
+        if (dailyTaskMapper.updateActiveStatus(id, userId, task.getStatus(), task.getCompletedAt()) != 1) {
+            throw new BizException(1009, "每日任务已变化，请刷新后重试");
+        }
 
         // 打卡回流（模块 E）：计划任务的状态同步回 plan_task，完成率统计才有数据源
+        // 仅活动投影可回写：旧版本归档后其每日投影仍可能可点，禁止把 ARCHIVED 改回活动状态
         if (DailyTask.SOURCE_PLAN.equals(task.getSource()) && task.getPlanTaskId() != null) {
-            planTaskMapper.updateStatusByDailyTask(task.getPlanTaskId(),
-                    DailyTask.STATUS_DONE.equals(status) ? PlanTask.STATUS_DONE : PlanTask.STATUS_DISPENSED);
+            PlanTask planTask = planTaskMapper.selectById(task.getPlanTaskId());
+            if (planTask != null && (PlanTask.STATUS_DISPENSED.equals(planTask.getStatus())
+                    || PlanTask.STATUS_DONE.equals(planTask.getStatus()))) {
+                planTaskMapper.updateStatusByDailyTask(task.getPlanTaskId(),
+                        DailyTask.STATUS_DONE.equals(status) ? PlanTask.STATUS_DONE : PlanTask.STATUS_DISPENSED);
+            }
         }
 
         checkinStatService.recalcRange(userId, task.getTaskDate());
