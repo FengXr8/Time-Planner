@@ -15,7 +15,8 @@ INSERT IGNORE INTO `permission` (`code`, `name`, `description`) VALUES
     ('plan:view',      '查看学习计划', '查看自己的计划、版本与进度'),
     ('plan:edit',      '编辑学习计划', '编辑、确认、暂停、重排学习计划'),
     ('stats:view',     '查看统计报表', '查看自己的时间与任务统计'),
-    ('category:view',  '查看时间分类', '读取时间分类字典');
+    ('category:view',  '查看时间分类', '读取时间分类字典'),
+    ('category:edit',  '维护时间分类', '新增、修改、删除自己的时间分类');
 
 -- 普通用户：基础功能权限
 INSERT IGNORE INTO `role_permission` (`role_id`, `permission_id`)
