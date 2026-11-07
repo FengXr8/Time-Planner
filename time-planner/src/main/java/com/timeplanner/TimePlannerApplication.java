@@ -13,7 +13,8 @@ import org.springframework.context.annotation.Bean;
  * 启动类 —— 工程第一步（检查点 CP-1）：本类能启动即代表骨架搭建成功
  */
 @SpringBootApplication
-@MapperScan({"com.timeplanner.mapper", "com.timeplanner.plan.mapper", "com.timeplanner.plan.dispatch"})
+@MapperScan({"com.timeplanner.mapper", "com.timeplanner.plan.mapper", "com.timeplanner.plan.dispatch",
+        "com.timeplanner.plan.replan.mapper"})
 public class TimePlannerApplication {
 
     public static void main(String[] args) {

@@ -14,6 +14,11 @@ import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
+import com.timeplanner.plan.replan.dto.ReplanPreviewVO;
+import com.timeplanner.plan.replan.dto.ReplanConfirmRequest;
+import com.timeplanner.plan.replan.dto.ReplanResultVO;
+import com.timeplanner.plan.replan.dto.ReplanVersionVO;
+import com.timeplanner.plan.replan.service.ReplanService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,17 +42,19 @@ public class StudyPlanService {
     private final PlanGenerateService generateService;
     private final PlanTreeService treeService;
     private final DispatchService dispatchService;
+    private final ReplanService replanService;
     private final boolean llmEnabled;
 
     public StudyPlanService(StudyPlanMapper studyPlanMapper, CategoryMapper categoryMapper,
                             PlanGenerateService generateService, PlanTreeService treeService,
-                            DispatchService dispatchService,
+                            DispatchService dispatchService, ReplanService replanService,
                             @Value("${timeplanner.plan.generator:rule}") String generator) {
         this.studyPlanMapper = studyPlanMapper;
         this.categoryMapper = categoryMapper;
         this.generateService = generateService;
         this.treeService = treeService;
         this.dispatchService = dispatchService;
+        this.replanService = replanService;
         this.llmEnabled = "llm".equalsIgnoreCase(generator);
     }
 
@@ -254,6 +261,21 @@ public class StudyPlanService {
     /** 下发预览（指定起始日 TODAY / TOMORROW） */
     public DispatchPreviewVO preview(Long userId, Long id, String startFrom) {
         return dispatchService.preview(getOwned(userId, id), startFrom);
+    }
+
+    /** 滚动重排预览（模块 E，只读不落库）：统计摘要 + 候选集 + 禁独占排程 + 裁剪编排 + diff + hash */
+    public ReplanPreviewVO replanPreview(Long userId, Long id) {
+        return replanService.preview(getOwned(userId, id));
+    }
+
+    /** 原子确认重排：锁、快照 CAS、版本替换和审计日志由 ReplanService 同事务完成。 */
+    public ReplanResultVO replanConfirm(Long userId, Long id, ReplanConfirmRequest req) {
+        return replanService.confirm(userId, id, req);
+    }
+
+    /** 版本时间线：plan_task 按 version 派生 + replan_log 留档 */
+    public List<ReplanVersionVO> versions(Long userId, Long id) {
+        return replanService.versions(getOwned(userId, id));
     }
 
     private StudyPlan getOwned(Long userId, Long id) {

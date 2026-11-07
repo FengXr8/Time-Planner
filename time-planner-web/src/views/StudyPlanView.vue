@@ -7,7 +7,10 @@
       <template #header>
         <div class="list-header">
           <span>我的计划</span>
-          <el-button type="primary" @click="mode = 'create'">新建计划</el-button>
+          <div class="list-actions">
+            <el-button type="primary" @click="router.push('/plan-chat')">✦ 专属计划制定</el-button>
+            <el-button @click="mode = 'create'">表单创建</el-button>
+          </div>
         </div>
       </template>
       <el-table :data="plans" v-loading="loading" empty-text="还没有计划，点击右上角创建">
@@ -30,7 +33,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="250">
+        <el-table-column label="操作" width="300">
           <template #default="{ row }">
             <el-button v-if="row.status === 'GENERATING'" link type="primary" size="small"
                        @click="enterGenerating(row)">查看进度</el-button>
@@ -40,6 +43,8 @@
                        @click="enterPreviewAndConfirm(row.id)">确认下发</el-button>
             <el-button v-if="['CONFIRMED', 'PAUSED', 'COMPLETED'].includes(row.status)"
                        link type="info" size="small" @click="openProgress(row)">执行情况</el-button>
+            <el-button v-if="row.status === 'CONFIRMED'" link type="success" size="small"
+                       @click="openReplan(row)">滚动重排</el-button>
             <el-button v-if="row.status === 'CONFIRMED'" link type="warning" size="small"
                        @click="onPause(row)">暂停</el-button>
             <el-button v-if="row.status === 'PAUSED'" link type="success" size="small"
@@ -70,13 +75,18 @@
 
     <!-- 执行情况抽屉：不离开列表页 -->
     <el-drawer v-model="progressDrawer" title="执行情况" size="420px">
-      <PlanProgressCard v-if="progressPlan" :plan="progressPlan" @updated="onProgressUpdated" />
+      <PlanProgressCard v-if="progressPlan" :plan="progressPlan"
+                        @updated="onProgressUpdated" @replan="openReplan(progressPlan)" />
     </el-drawer>
+
+    <!-- 滚动重排抽屉：预览 / 版本历史 -->
+    <ReplanDrawer v-model="replanDrawer" :plan="replanPlan" @updated="onReplanUpdated" />
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { completePlan, createPlan, getPlan, listPlans, pausePlan, resumePlan } from '../api/plan'
 import GoalFormStep from './plan/GoalFormStep.vue'
@@ -84,8 +94,11 @@ import GeneratingPanel from './plan/GeneratingPanel.vue'
 import PlanPreviewStep from './plan/PlanPreviewStep.vue'
 import DispatchResult from './plan/DispatchResult.vue'
 import PlanProgressCard from './plan/PlanProgressCard.vue'
+import ReplanDrawer from './plan/ReplanDrawer.vue'
 
 const mode = ref('list')   // list | create | generating | preview | dispatch
+const route = useRoute()
+const router = useRouter()
 const plans = ref([])
 const loading = ref(false)
 const activePlanId = ref(null)
@@ -94,6 +107,8 @@ const dispatchResult = ref(null)
 const autoConfirm = ref(false)
 const progressDrawer = ref(false)
 const progressPlan = ref(null)
+const replanDrawer = ref(false)
+const replanPlan = ref(null)
 
 const statusText = s => ({ GENERATING: '生成中', DRAFT: '草稿', CONFIRMED: '已确认', PAUSED: '已暂停', COMPLETED: '已完成', FAILED: '生成失败' }[s] || s)
 const statusType = s => ({ GENERATING: 'warning', DRAFT: 'primary', CONFIRMED: 'success', FAILED: 'danger' }[s] || 'info')
@@ -151,6 +166,22 @@ const onProgressUpdated = async () => {
   await loadList()
   const latest = plans.value.find(p => p.id === id)
   if (latest) {
+    progressPlan.value = latest
+  }
+}
+
+/** 滚动重排抽屉：与执行情况抽屉互斥，避免两层 drawer 叠加 */
+const openReplan = row => {
+  progressDrawer.value = false
+  replanPlan.value = row
+  replanDrawer.value = true
+}
+
+const onReplanUpdated = async () => {
+  await loadList()
+  const latest = plans.value.find(p => p.id === replanPlan.value?.id)
+  if (latest) {
+    replanPlan.value = latest
     progressPlan.value = latest
   }
 }
@@ -226,9 +257,16 @@ const backToList = () => {
   loadList()
 }
 
-onMounted(loadList)
+onMounted(() => {
+  loadList()
+  // 对话层降级落点：/study-plan?mode=create 直接进表单，省掉用户再点一次
+  if (route.query.mode === 'create') {
+    mode.value = 'create'
+  }
+})
 </script>
 
 <style scoped>
 .list-header { display: flex; justify-content: space-between; align-items: center; }
+.list-actions { display: flex; gap: 8px; }
 </style>

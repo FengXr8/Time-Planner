@@ -10,6 +10,10 @@ import com.timeplanner.plan.dto.PlanVO;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
+import com.timeplanner.plan.replan.dto.ReplanPreviewVO;
+import com.timeplanner.plan.replan.dto.ReplanConfirmRequest;
+import com.timeplanner.plan.replan.dto.ReplanResultVO;
+import com.timeplanner.plan.replan.dto.ReplanVersionVO;
 import com.timeplanner.plan.service.StudyPlanService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
@@ -133,5 +137,30 @@ public class StudyPlanController {
                                  @PathVariable Long id) {
         studyPlanService.complete(userId, id);
         return Result.ok();
+    }
+
+    /** 滚动重排预览（只读不落库）：统计摘要 + 候选集 + 禁独占排程 + 裁剪编排 + diff + snapshot hash */
+    @PostMapping("/{id}/replan/preview")
+    @RequirePermission("plan:edit")
+    public Result<ReplanPreviewVO> replanPreview(@RequestAttribute("currentUserId") Long userId,
+                                                 @PathVariable Long id) {
+        return Result.ok(studyPlanService.replanPreview(userId, id));
+    }
+
+    /** 原子确认重排：重复 requestId 返回原版本结果；预览已变化时返回 HTTP 409。 */
+    @PostMapping("/{id}/replan/confirm")
+    @RequirePermission("plan:edit")
+    public Result<ReplanResultVO> replanConfirm(@RequestAttribute("currentUserId") Long userId,
+                                                @PathVariable Long id,
+                                                @Valid @RequestBody ReplanConfirmRequest req) {
+        return Result.ok(studyPlanService.replanConfirm(userId, id, req));
+    }
+
+    /** 版本时间线：plan_task 按 version 派生 + replan_log 留档 */
+    @GetMapping("/{id}/versions")
+    @RequirePermission("plan:view")
+    public Result<List<ReplanVersionVO>> versions(@RequestAttribute("currentUserId") Long userId,
+                                                  @PathVariable Long id) {
+        return Result.ok(studyPlanService.versions(userId, id));
     }
 }

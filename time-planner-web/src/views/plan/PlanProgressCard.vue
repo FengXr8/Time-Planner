@@ -15,13 +15,9 @@
           <div class="grid">
             <div class="item">
               总任务 <b>{{ progress.totalTasks }}</b>
-              <span v-if="progress.reviewTaskCount" class="sub">含复习 {{ progress.reviewTaskCount }}</span>
             </div>
             <div class="item">
               已下发 <b>{{ progress.dispensedCount }}</b>
-              <span v-if="progress.dispensedCount" class="sub">
-                新知 {{ progress.newDispensedCount }} / 复习 {{ progress.reviewDispensedCount }}
-              </span>
             </div>
             <div class="item">已完成 <b>{{ progress.doneCount }}</b></div>
             <div class="item" :class="{ warn: progress.delayedCount > 0 }">延期 <b>{{ progress.delayedCount }}</b></div>
@@ -35,6 +31,9 @@
           <el-button size="small" type="primary" plain @click="goDaily">去每日清单</el-button>
           <el-button v-if="canRedispatch" size="small" type="warning" plain @click="openAdjust">
             调整并重新排期
+          </el-button>
+          <el-button v-if="canReplan" size="small" type="success" plain @click="$emit('replan')">
+            滚动重排
           </el-button>
         </div>
         <div v-if="canRedispatch" class="tip">
@@ -79,7 +78,7 @@ import { getPlanProgress, redispatchPlan, updatePlanParams } from '../../api/pla
 const props = defineProps({
   plan: { type: Object, required: true }
 })
-const emit = defineEmits(['updated'])
+const emit = defineEmits(['updated', 'replan'])
 
 const STATUS_TEXT = {
   DRAFT: '草稿', CONFIRMED: '已确认', PAUSED: '已暂停',
@@ -96,6 +95,9 @@ const form = reactive({ deadline: '', weeklyHours: 10 })
 
 const canRedispatch = computed(() => !!progress.value && progress.value.delayedCount > 0
   && ['CONFIRMED', 'PAUSED'].includes(props.plan.status))
+
+/** 滚动重排入口：后端仅 CONFIRMED 可重排（PAUSED 需先恢复） */
+const canReplan = computed(() => props.plan.status === 'CONFIRMED')
 
 const isPastDate = d => {
   const today = new Date()
@@ -134,7 +136,7 @@ const submitAdjust = async () => {
   try {
     await updatePlanParams(props.plan.id, { deadline: form.deadline, weeklyHours: form.weeklyHours })
     const result = await redispatchPlan(props.plan.id)
-    ElMessage.success(`已重新排期：排入 ${result.dispensedCount} 条，复习 ${result.reviewCount} 条`)
+    ElMessage.success(`已重新排期：排入 ${result.dispensedCount} 条`)
     adjustDialog.value = false
     await load()
     emit('updated')

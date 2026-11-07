@@ -38,3 +38,14 @@ export const redispatchPlan = (id, startFrom) =>
 
 /** 完成：CONFIRMED/PAUSED → COMPLETED */
 export const completePlan = id => request.post(`/plans/${id}/complete`)
+
+/** 滚动重排预览：只算不写，返回统计摘要/差异/可裁剪项/新排期与 snapshotHash */
+export const previewReplan = id =>
+  request.post(`/plans/${id}/replan/preview`, null, { timeout: 30000 })
+
+/** 原子确认重排：409 冲突需调用方自行处理（silentError 关闭全局提示） */
+export const confirmReplan = (id, data) =>
+  request.post(`/plans/${id}/replan/confirm`, data, { timeout: 30000, silentError: true })
+
+/** 版本时间线：按 version 派生 + replan_log 留档 */
+export const getPlanVersions = id => request.get(`/plans/${id}/versions`)
