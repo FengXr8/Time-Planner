@@ -160,7 +160,7 @@ R5 必做通过须满足：G1–G4 均已按本稿收口；必做验收矩阵有
 
 - 后端：`mvn test` 170 用例通过、0 失败、1 跳过（`LlmBatchRunnerTest`）；`ReplanServiceTest` 23 个用例，含 10 个 confirm 相关用例。
 - 前端：`npm run build` 通过（仅既有 chunk 体积告警）。
-- 迁移：`schema_replan.sql` 在 `time_planner` 重复执行，6 条 DDL 均命中 `already exists`；`information_schema` 核对 6 列与 `uk_plan_request(plan_id, request_id)` 存在。
+- 迁移：在临时库 `time_planner_r5_check` 模拟全新安装，先执行 `schema_module_d.sql` 建 `replan_log` 基线（含 `cut_task_ids`），再执行 `schema_replan.sql`；后者重复执行 6 条 DDL 均命中 `already exists`。核对结果：6 个目标列齐全、`uk_plan_request(plan_id, request_id)` 两列唯一索引存在；重复 `(plan_id, request_id)` 插入报 1062，`request_id IS NULL` 的历史行不受唯一约束。临时库已删除。
 - 隔离测试计划：`[R5-TEST]` 计划 176（RULE），v1→v6 共 5 次确认；v1–v5 为 `ARCHIVED`，v6 为当前版本；`replan_log` 5 行，v2→v3 行 `cut_task_ids` 含 14 条系统裁剪 ID，`result_*` 冻结计数重试一致。
 - 分支：旧 hash 409；同 `requestId` 篡改额外裁剪 409；原 payload 重试 `isNew=false` 且 `cutCount` 与首提一致。
 - 投影：v5 的 22 条未来投影全部 `deleted=1`，v6 的 22 条全部活动；零排入版本 v3/v4 无活动投影。
