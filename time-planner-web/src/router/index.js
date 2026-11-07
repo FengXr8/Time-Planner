@@ -41,6 +41,13 @@ const routes = [
         meta: { title: '学习计划', icon: 'Notebook', permission: 'plan:view' }
       },
       {
+        // 模块 D 对话层：与「学习计划」平级，入口在列表页头部（菜单不新增一级项，避免重复）
+        path: 'plan-chat',
+        name: 'plan-chat',
+        component: () => import('../views/plan/PlanChatView.vue'),
+        meta: { title: '智能创建', icon: 'ChatDotRound', permission: 'plan:create' }
+      },
+      {
         path: 'stats',
         name: 'stats',
         component: () => import('../views/StatsView.vue'),

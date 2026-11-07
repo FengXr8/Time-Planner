@@ -1,0 +1,468 @@
+package com.timeplanner.plan.chat;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.timeplanner.plan.chat.dto.ChatPendingConfirm;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 槽位编解码与统一校验（《B1 方案》§1.2 / §4.1）
+ *
+ * 红线：
+ * 1. 必填校验只有这一份实现（validateRequiredSlots），SUMMARY 渲染与 generate 共用；
+ * 2. slots JSON 带 _v 版本号 + 白名单 + 类型/长度/枚举校验，旧版本或脏数据不会把会话带崩；
+ * 3. 数值换算（每天 → 每周）与范围判定在代码里做，LLM 只给 amount + unit。
+ */
+public final class ChatSlotCodec {
+
+    /** 当前 slots schema 版本 */
+    public static final int SCHEMA_VERSION = 1;
+
+    public static final String K_VERSION = "_v";
+    public static final String K_PENDING = "_pendingConfirm";
+    public static final String K_RETURN_SUMMARY = "_returnSummary";
+
+    public static final String GOAL_TYPE = "goalType";
+    public static final String GOAL_TYPE_LABEL = "goalTypeLabel";
+    public static final String TITLE = "title";
+    public static final String GOAL_DETAIL = "goalDetail";
+    public static final String SUBJECTS = "subjects";
+    public static final String DEADLINE = "deadline";
+    public static final String WEEKLY_HOURS = "weeklyHours";
+    public static final String BASE_LEVEL = "baseLevel";
+    public static final String MATERIAL = "referenceMaterial";
+
+    /** 生成必填六项（顺序即提示顺序） */
+    public static final List<String> REQUIRED = List.of(
+            GOAL_TYPE, TITLE, SUBJECTS, DEADLINE, WEEKLY_HOURS, BASE_LEVEL);
+
+    /** 字段中文名（缺失清单 / 摘要 / GOTO 提示共用） */
+    public static final Map<String, String> FIELD_NAMES = Map.of(
+            GOAL_TYPE, "目标类型",
+            TITLE, "计划名称",
+            SUBJECTS, "备考科目",
+            DEADLINE, "考试日期",
+            WEEKLY_HOURS, "每周投入",
+            BASE_LEVEL, "基础水平",
+            GOAL_DETAIL, "目标详情",
+            MATERIAL, "教材目录");
+
+    public static final BigDecimal HOURS_MIN = new BigDecimal("0.5");
+    public static final BigDecimal HOURS_MAX = new BigDecimal("70");
+
+    public static final int TITLE_MAX = 100;
+    public static final int DETAIL_MAX = 200;
+    public static final int SUBJECT_MAX = 50;
+    public static final int SUBJECT_COUNT_MAX = 12;
+    public static final int MATERIAL_MAX = 5000;
+
+    private static final Set<String> ALLOWED = Set.of(
+            GOAL_TYPE, GOAL_TYPE_LABEL, TITLE, GOAL_DETAIL, SUBJECTS, DEADLINE,
+            WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private ChatSlotCodec() {
+    }
+
+    /* ------------------------------ 编解码 ------------------------------ */
+
+    public static Map<String, Object> empty() {
+        Map<String, Object> slots = new LinkedHashMap<>();
+        slots.put(K_VERSION, SCHEMA_VERSION);
+        return slots;
+    }
+
+    /** 解析 + 清洗：未知键丢弃，非法值丢弃，_v 缺失/超前按空槽位处理（可恢复，不抛异常） */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> parse(String json) {
+        if (json == null || json.isBlank()) {
+            return empty();
+        }
+        Map<String, Object> raw;
+        try {
+            raw = MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception e) {
+            return empty();
+        }
+        int version = raw.get(K_VERSION) instanceof Number n ? n.intValue() : SCHEMA_VERSION;
+        if (version > SCHEMA_VERSION) {
+            // 未来版本的数据不做猜测性解释，按空槽位重新收集
+            return empty();
+        }
+        Map<String, Object> slots = empty();
+        for (Map.Entry<String, Object> e : raw.entrySet()) {
+            if (!ALLOWED.contains(e.getKey()) || K_VERSION.equals(e.getKey())) {
+                continue;
+            }
+            Object v = e.getValue();
+            if (v == null) {
+                continue;
+            }
+            switch (e.getKey()) {
+                case GOAL_TYPE -> {
+                    String s = String.valueOf(v).trim().toUpperCase();
+                    if ("EXAM".equals(s) || "SKILL".equals(s)) {
+                        slots.put(GOAL_TYPE, s);
+                    }
+                }
+                case GOAL_TYPE_LABEL -> putTrimmed(slots, GOAL_TYPE_LABEL, v, 20);
+                case TITLE -> putTrimmed(slots, TITLE, v, TITLE_MAX);
+                case GOAL_DETAIL -> putTrimmed(slots, GOAL_DETAIL, v, DETAIL_MAX);
+                case SUBJECTS -> {
+                    List<String> list = normalizeSubjects(v instanceof List<?> l ? (List<Object>) l : null);
+                    if (!list.isEmpty()) {
+                        slots.put(SUBJECTS, list);
+                    }
+                }
+                case DEADLINE -> {
+                    LocalDate d = parseIso(String.valueOf(v));
+                    if (d != null) {
+                        slots.put(DEADLINE, d.toString());
+                    }
+                }
+                case WEEKLY_HOURS -> {
+                    BigDecimal h = toDecimal(v);
+                    if (h != null && validHours(h)) {
+                        slots.put(WEEKLY_HOURS, h.stripTrailingZeros().toPlainString());
+                    }
+                }
+                case BASE_LEVEL -> {
+                    String s = String.valueOf(v).trim().toUpperCase();
+                    if (baseLevelLabels().containsKey(s)) {
+                        slots.put(BASE_LEVEL, s);
+                    }
+                }
+                case MATERIAL -> putTrimmed(slots, MATERIAL, v, MATERIAL_MAX);
+                case K_RETURN_SUMMARY -> {
+                    if (Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v))) {
+                        slots.put(K_RETURN_SUMMARY, true);
+                    }
+                }
+                case K_PENDING -> {
+                    ChatPendingConfirm p = toPending(v);
+                    if (p != null) {
+                        slots.put(K_PENDING, pendingToMap(p));
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return slots;
+    }
+
+    public static String toJson(Map<String, Object> slots) {
+        try {
+            return MAPPER.writeValueAsString(slots);
+        } catch (Exception e) {
+            throw new IllegalStateException("槽位序列化失败", e);
+        }
+    }
+
+    /** 对外快照：隐去内部编辑标记，保留 _v 与业务槽位 */
+    public static Map<String, Object> publicView(Map<String, Object> slots) {
+        Map<String, Object> out = new LinkedHashMap<>(slots);
+        out.remove(K_RETURN_SUMMARY);
+        out.remove(K_PENDING);
+        return out;
+    }
+
+    /* ------------------------------ 读取 ------------------------------ */
+
+    public static String str(Map<String, Object> slots, String key) {
+        Object v = slots.get(key);
+        return v == null ? null : String.valueOf(v);
+    }
+
+    public static String goalType(Map<String, Object> slots) {
+        return str(slots, GOAL_TYPE);
+    }
+
+    public static String goalTypeLabel(Map<String, Object> slots) {
+        String label = str(slots, GOAL_TYPE_LABEL);
+        if (label != null) {
+            return label;
+        }
+        return "EXAM".equals(goalType(slots)) ? "升学考试" : "其他学习目标";
+    }
+
+    public static String title(Map<String, Object> slots) {
+        return str(slots, TITLE);
+    }
+
+    public static String goalDetail(Map<String, Object> slots) {
+        return str(slots, GOAL_DETAIL);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<String> subjects(Map<String, Object> slots) {
+        Object v = slots.get(SUBJECTS);
+        return v instanceof List<?> l ? (List<String>) l : List.of();
+    }
+
+    public static LocalDate deadline(Map<String, Object> slots) {
+        return parseIso(str(slots, DEADLINE));
+    }
+
+    public static BigDecimal weeklyHours(Map<String, Object> slots) {
+        return toDecimal(slots.get(WEEKLY_HOURS));
+    }
+
+    public static String baseLevel(Map<String, Object> slots) {
+        return str(slots, BASE_LEVEL);
+    }
+
+    public static String material(Map<String, Object> slots) {
+        return str(slots, MATERIAL);
+    }
+
+    public static ChatPendingConfirm pending(Map<String, Object> slots) {
+        return toPending(slots.get(K_PENDING));
+    }
+
+    public static boolean returnSummary(Map<String, Object> slots) {
+        return Boolean.TRUE.equals(slots.get(K_RETURN_SUMMARY));
+    }
+
+    /* ------------------------------ 写入 ------------------------------ */
+
+    public static void putGoalType(Map<String, Object> slots, String code, String label) {
+        slots.put(GOAL_TYPE, "SKILL".equals(code) ? "SKILL" : "EXAM");
+        if (label != null && !label.isBlank()) {
+            slots.put(GOAL_TYPE_LABEL, cut(label, 20));
+        }
+    }
+
+    public static void putTitle(Map<String, Object> slots, String title) {
+        if (title != null && !title.isBlank()) {
+            slots.put(TITLE, cut(title.trim(), TITLE_MAX));
+        }
+    }
+
+    public static void putGoalDetail(Map<String, Object> slots, String detail) {
+        if (detail != null && !detail.isBlank()) {
+            slots.put(GOAL_DETAIL, cut(detail.trim(), DETAIL_MAX));
+        }
+    }
+
+    /** 返回是否写入成功（至少 1 项有效） */
+    public static boolean putSubjects(Map<String, Object> slots, List<String> subjects) {
+        List<String> list = normalizeSubjects(subjects);
+        if (list.isEmpty()) {
+            return false;
+        }
+        slots.put(SUBJECTS, list);
+        return true;
+    }
+
+    public static void putDeadline(Map<String, Object> slots, LocalDate date) {
+        slots.put(DEADLINE, date.toString());
+    }
+
+    public static void putWeeklyHours(Map<String, Object> slots, BigDecimal hours) {
+        slots.put(WEEKLY_HOURS, hours.setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString());
+    }
+
+    public static void putBaseLevel(Map<String, Object> slots, String level) {
+        slots.put(BASE_LEVEL, level);
+    }
+
+    public static void putMaterial(Map<String, Object> slots, String text) {
+        slots.put(MATERIAL, text == null ? "" : cut(text.trim(), MATERIAL_MAX));
+    }
+
+    public static void setPending(Map<String, Object> slots, ChatPendingConfirm pending) {
+        if (pending == null) {
+            slots.remove(K_PENDING);
+        } else {
+            slots.put(K_PENDING, pendingToMap(pending));
+        }
+    }
+
+    public static void clearPending(Map<String, Object> slots) {
+        slots.remove(K_PENDING);
+    }
+
+    public static void setReturnSummary(Map<String, Object> slots, boolean value) {
+        if (value) {
+            slots.put(K_RETURN_SUMMARY, true);
+        } else {
+            slots.remove(K_RETURN_SUMMARY);
+        }
+    }
+
+    /* ------------------------------ 统一必填校验 ------------------------------ */
+
+    /** 缺失字段清单（顺序固定）；空列表 = 可生成 */
+    public static List<String> validateRequiredSlots(Map<String, Object> slots) {
+        List<String> missing = new ArrayList<>();
+        for (String key : REQUIRED) {
+            if (!hasSlot(slots, key)) {
+                missing.add(key);
+            }
+        }
+        return missing;
+    }
+
+    public static boolean hasSlot(Map<String, Object> slots, String key) {
+        Object v = slots.get(key);
+        if (v == null) {
+            return false;
+        }
+        if (SUBJECTS.equals(key)) {
+            return v instanceof List<?> l && !l.isEmpty();
+        }
+        if (WEEKLY_HOURS.equals(key)) {
+            BigDecimal h = toDecimal(v);
+            return h != null && h.compareTo(BigDecimal.ZERO) > 0;
+        }
+        return !String.valueOf(v).isBlank();
+    }
+
+    public static String missingText(List<String> missing) {
+        if (missing == null || missing.isEmpty()) {
+            return "";
+        }
+        return missing.stream().map(k -> FIELD_NAMES.getOrDefault(k, k)).reduce((a, b) -> a + "、" + b).orElse("");
+    }
+
+    /* ------------------------------ 数值换算 ------------------------------ */
+
+    /**
+     * 每周小时数：DAY → ×7，WEEK → 原值；取 0.5 粒度。
+     * 只做单位换算与取整，不做 clamp（超范围由调用方提示重填，绝不静默改用户意图）。
+     */
+    public static BigDecimal toWeekly(BigDecimal amount, String unit) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        BigDecimal weekly = "DAY".equalsIgnoreCase(unit) ? amount.multiply(BigDecimal.valueOf(7)) : amount;
+        return weekly.setScale(1, RoundingMode.HALF_UP);
+    }
+
+    public static boolean validHours(BigDecimal hours) {
+        return hours != null
+                && hours.compareTo(HOURS_MIN) >= 0
+                && hours.compareTo(HOURS_MAX) <= 0;
+    }
+
+    public static String hoursText(BigDecimal hours) {
+        return hours == null ? "" : hours.stripTrailingZeros().toPlainString();
+    }
+
+    /* ------------------------------ 枚举文案 ------------------------------ */
+
+    public static Map<String, String> baseLevelLabels() {
+        return Map.of(
+                "ZERO", "零基础",
+                "BASIC", "入门基础",
+                "INTERMEDIATE", "中等水平",
+                "ADVANCED", "扎实进阶");
+    }
+
+    public static String baseLevelLabel(String level) {
+        return baseLevelLabels().getOrDefault(level == null ? "" : level, "");
+    }
+
+    /* ------------------------------ 内部工具 ------------------------------ */
+
+    @SuppressWarnings("unchecked")
+    private static List<String> normalizeSubjects(List<?> raw) {
+        if (raw == null) {
+            return List.of();
+        }
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        for (Object o : raw) {
+            if (o == null) {
+                continue;
+            }
+            String s = String.valueOf(o).trim();
+            if (s.isEmpty()) {
+                continue;
+            }
+            set.add(cut(s, SUBJECT_MAX));
+            if (set.size() >= SUBJECT_COUNT_MAX) {
+                break;
+            }
+        }
+        return new ArrayList<>(set);
+    }
+
+    private static void putTrimmed(Map<String, Object> slots, String key, Object v, int max) {
+        String s = String.valueOf(v).trim();
+        if (!s.isEmpty()) {
+            slots.put(key, cut(s, max));
+        }
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    public static LocalDate parseIso(String value) {
+        if (value == null) {
+            return null;
+        }
+        String s = value.trim();
+        if (s.length() > 10) {
+            s = s.substring(0, 10);
+        }
+        try {
+            return LocalDate.parse(s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static BigDecimal toDecimal(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof BigDecimal b) {
+            return b;
+        }
+        if (v instanceof Number n) {
+            return BigDecimal.valueOf(n.doubleValue());
+        }
+        try {
+            return new BigDecimal(String.valueOf(v).trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ChatPendingConfirm toPending(Object v) {
+        if (!(v instanceof Map<?, ?> m)) {
+            return null;
+        }
+        Map<String, Object> map = (Map<String, Object>) m;
+        Object value = map.get("value");
+        if (value == null) {
+            return null;
+        }
+        return new ChatPendingConfirm(
+                String.valueOf(map.getOrDefault("kind", ChatPendingConfirm.KIND_DEADLINE)),
+                String.valueOf(value),
+                String.valueOf(map.getOrDefault("display", value)));
+    }
+
+    private static Map<String, Object> pendingToMap(ChatPendingConfirm p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kind", p.getKind());
+        m.put("value", p.getValue());
+        m.put("display", p.getDisplay());
+        return m;
+    }
+}

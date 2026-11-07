@@ -78,11 +78,13 @@ const TITLE_MAP = {
   '/daily-task': '每日清单',
   '/daily-calendar': '打卡月历',
   '/study-plan': '学习计划',
+  '/plan-chat': '学习计划 / 智能创建',
   '/stats': '统计分析',
   '/admin/users': '账号管理'
 }
 
-const activePath = computed(() => route.path)
+// 对话层没有独立菜单项，激活态回落到「学习计划」，避免侧栏高亮丢失
+const activePath = computed(() => (route.path === '/plan-chat' ? '/study-plan' : route.path))
 const currentTitle = computed(() => TITLE_MAP[route.path] || '首页')
 
 // 老 token（RBAC 上线前签发，或签发于某批权限种子之前）的角色/权限快照不完整，

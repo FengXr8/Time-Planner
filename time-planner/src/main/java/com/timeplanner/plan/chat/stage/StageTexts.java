@@ -1,0 +1,167 @@
+package com.timeplanner.plan.chat.stage;
+
+/**
+ * 固定话术池（严格模板口径：用户可见回复 100% 出自本类，LLM 不产出任何一句回复）
+ * 只在「确定性控件回显」里使用 meta.display 展示用户已选值，不拼接模型原文。
+ */
+public final class StageTexts {
+
+    private StageTexts() {
+    }
+
+    /* ------------------------------ 通用 ------------------------------ */
+
+    public static final String GREETING =
+            "你好，我来帮你把学习目标拆成一份可执行的计划。\n先选一个最接近的类型，也可以直接用自己的话描述。";
+
+    public static final String LOCKED =
+            "本次对话的文本轮数已达上限，请继续使用上方的选项完成填写。";
+
+    public static final String CLOSED = "本次对话已结束，仅可查看历史内容。";
+
+    public static final String BUSY = "本次对话已提交生成，正在等待结果，暂不接受新的输入。";
+
+    public static final String BAD_REQUEST = "这一步请使用上方的选项继续；需要改摘要里的某一项，就点它右侧的「修改」。";
+
+    /* ------------------------------ GOAL_TYPE ------------------------------ */
+
+    public static final String GOAL_TYPE_RETRY =
+            "我还没认出目标类型。可以从下面几类里选一个，或直接说「考研 / 教资 / 吉他」这类关键词。";
+
+    public static String goalTypeOk(String label) {
+        return "好的，目标类型记为「" + label + "」。接下来想考哪所学校、哪个专业（或想练到什么程度）？"
+                + "说得越具体，后面的科目建议越准。";
+    }
+
+    public static String goalTypeUpdated(String label) {
+        return "目标类型已更新为「" + label + "」。";
+    }
+
+    /* ------------------------------ GOAL_DETAIL ------------------------------ */
+
+    public static final String GOAL_DETAIL_ASK =
+            "想考哪所学校、哪个专业（或想练到什么程度）？说得越具体，后面的科目建议越准。";
+
+    public static final String GOAL_DETAIL_CLARIFY =
+            "这段信息还不太像学习目标，能再具体一点吗？例如：想考哪个学校、哪个专业，或想练到什么程度。";
+
+    public static final String SUBJECTS_DEGRADED =
+            "智能整理暂时不可用，请直接在下方手动填写备考科目（至少 1 项），填好点「确认科目」。";
+
+    public static String subjectsDraft(String joined) {
+        return "我按常见情况整理了一份科目初稿：\n" + joined
+                + "\n请核对招生目录后，在下方增删改并确认。";
+    }
+
+    public static String detailUpdated(String detail) {
+        return "目标详情已更新为「" + detail + "」。";
+    }
+
+    /* ------------------------------ SUBJECT_CONFIRM ------------------------------ */
+
+    public static final String SUBJECT_ASK =
+            "请先在下方确认备考科目：可以添加、删除或修改，至少保留 1 项后点「确认科目」。";
+
+    public static String subjectUpdated(String joined) {
+        return "备考科目已更新为：" + joined + "。";
+    }
+
+    public static String subjectOk(String joined) {
+        return "备考科目已记下：" + joined + "。\n你计划在什么时候参加考试？可以说「明年12月」，也可以直接选具体日期。";
+    }
+
+    /* ------------------------------ DEADLINE ------------------------------ */
+
+    public static final String DEADLINE_RETRY =
+            "这个日期我还不能确定。可以说「2027-12-20」「2027年12月」或「明年12月」。";
+
+    public static final String DEADLINE_PAST =
+            "这个日期已经过去了，请给一个晚于今天的考试日期。";
+
+    public static String deadlinePending(String display) {
+        return "我理解为 " + display + "，请确认是否是准确的考试日期。";
+    }
+
+    public static String deadlineOk(String display) {
+        return "考试日期记为 " + display + "。\n接下来是学习习惯：每周大概能稳定投入多少小时？";
+    }
+
+    public static String deadlineUpdated(String display) {
+        return "考试日期已更新为 " + display + "。";
+    }
+
+    /* ------------------------------ HABIT ------------------------------ */
+
+    public static final String HOURS_RETRY =
+            "请给一个具体的小时数，例如「每周 14 小时」或「每天 2 小时」。";
+
+    public static String hoursOutOfRange(String value) {
+        return "每周 " + value + " 小时超出可安排范围（0.5~70 小时），请重新给一个数值。";
+    }
+
+    public static String hoursOk(String value) {
+        return "按每周 " + value + " 小时来安排。\n你目前的基础更接近下面哪一档？";
+    }
+
+    public static String hoursUpdated(String value) {
+        return "每周投入已更新为 " + value + " 小时。";
+    }
+
+    /* ------------------------------ ASSESS ------------------------------ */
+
+    public static final String ASSESS_RETRY =
+            "这一步请在下方选择最接近的一档基础水平（零基础 / 入门基础 / 中等水平 / 扎实进阶）。";
+
+    public static String assessOk(String label) {
+        return "基础水平记为「" + label + "」。\n有计划用的教材目录或考纲要点吗？粘贴进来可以拆得更细；没有也可以跳过。";
+    }
+
+    public static String assessUpdated(String label) {
+        return "基础水平已更新为「" + label + "」。";
+    }
+
+    /* ------------------------------ MATERIAL ------------------------------ */
+
+    public static String materialOk(int length) {
+        return "目录收到（" + length + " 字），会用它来细化任务顺序。";
+    }
+
+    public static final String MATERIAL_SKIP = "好，跳过教材目录。";
+
+    public static final String MATERIAL_ASK =
+            "可以粘贴教材目录或考纲要点，也可以点「跳过这一步」。";
+
+    public static final String MATERIAL_OVER_LIMIT = "教材目录最多 5000 字，请精简后再提交。";
+
+    /* ------------------------------ SUMMARY ------------------------------ */
+
+    public static String summaryPrompt(String missingJoined) {
+        if (missingJoined == null || missingJoined.isBlank()) {
+            return "信息齐了，请核对下面的摘要；哪一项要改就点右侧的「修改」，确认无误后点「生成计划」。";
+        }
+        return "还差：" + missingJoined + "。点对应项的「修改」补齐后再生成。";
+    }
+
+    public static String titleUpdated(String title) {
+        return "计划名称已更新为「" + title + "」，请继续核对摘要。";
+    }
+
+    public static final String SUMMARY_REVIEW = "请核对摘要：要改哪一项就点右侧的「修改」，确认无误后点「生成计划」。";
+
+    /* ------------------------------ GOTO / GENERATING ------------------------------ */
+
+    public static String gotoSlot(String fieldName, String hint) {
+        return "好，我们回到「" + fieldName + "」这一步重新确认。" + hint;
+    }
+
+    public static final String GENERATING = "已提交生成，正在为你拆分阶段与任务…";
+
+    public static final String GENERATE_RETRY = "上一次生成失败了，正在按原填写结果重新生成…";
+
+    public static final String DEADLINE_EXPIRED_ON_GENERATE =
+            "填写时用的考试日期已经过去了，请重新给一个晚于今天的日期。";
+
+    public static String missingOnGenerate(String missingJoined) {
+        return "还差：" + missingJoined + "，补齐后才能生成。";
+    }
+}

@@ -75,6 +75,15 @@ public class StudyPlan {
     /** 当前生效版本（重排确认后 +1） */
     private Integer currentVersion;
 
+    /** 对话通道来源会话（唯一键 uk_chat_session；表单通道为 NULL） */
+    private Long chatSessionId;
+
+    /** 生成授权令牌：对话触发路径写入，死任务接管用 CAS 递增（表单通道保持 0） */
+    private Integer generationAttempt;
+
+    /** 生成租约到期：只在对话触发路径写入（now()+20min），生成流程内部不更新 */
+    private LocalDateTime generationLeaseUntil;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 

@@ -50,11 +50,16 @@ timeplanner:
     async-timeout-seconds: 90    # LLM 调用墙钟超时（CompletableFuture.orTimeout），超时即降级 RULE；需小于前端轮询上限 120s
     parse-retry: 2               # LLM 输出解析失败重试次数（self-correction）
     call-retry: 2                # LLM 调用临时性错误（429/超时/5xx）退避重试次数，非临时性错误（401/402）不重试
+    chat:                        # 模块 D 对话层（B1）：与生成器的 generator 开关解耦
+      llm-enabled: true          # 参与点①②总开关；false 时直接走模板降级（确定性控件照常可用）
+      slot-timeout-seconds: 8    # 单次抽取墙钟超时（短任务，明显小于生成链 90s）
+      slot-retry: 1              # 抽取失败退避重试次数（1 次 = 最多 2 次调用）
+      max-msg-count: 30          # 用户文本轮数上限：达到后停用 LLM 理解，不强制推进阶段
+      max-open-sessions: 3       # 同用户未结束会话上限
+      stale-generating-minutes: 20  # 生成租约时长：租约内视为存活，过期才允许接管死任务（> 合法生成链上限约 14 分钟）
     dispatch:
       start-offset-days: 1       # 从明天开始装填（0=今天，仅测试用）
-      new-task-ratio: 0.8        # 新学任务占日容量比例，余下 20% 留给复习
-      review-cap-ratio: 1.2      # 复习任务超出容量 20% 才顺延
-      review-shift-max-days: 2   # 复习任务最多顺延几天
+      new-task-ratio: 0.8        # 新学任务占日容量比例（预留 20% 弹性余量，避免排满）
       subject-repeat-days: 3     # 同科目间隔软约束（超标只记日志，不重排）
 
 server:
