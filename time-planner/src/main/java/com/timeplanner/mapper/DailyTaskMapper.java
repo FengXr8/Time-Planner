@@ -5,17 +5,26 @@ import com.timeplanner.dto.DailyTaskVO;
 import com.timeplanner.entity.DailyTask;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.util.List;
 
 public interface DailyTaskMapper extends BaseMapper<DailyTask> {
 
+    /** 状态变更只更新活动投影，避免重排逻辑删除后被旧实体 updateById 意外复活。 */
+    @Update("UPDATE daily_task SET status = #{status}, completed_at = #{completedAt}, updated_at = NOW() " +
+            "WHERE id = #{id} AND user_id = #{userId} AND deleted = 0")
+    int updateActiveStatus(@Param("id") Long id,
+                           @Param("userId") Long userId,
+                           @Param("status") String status,
+                           @Param("completedAt") java.time.LocalDateTime completedAt);
+
     String JOIN_COLUMNS = """
             d.id, d.task_date, d.title, d.source, d.plan_task_id, d.est_minutes,
             d.priority, d.status, d.completed_at, d.sort_order,
             p.plan_id, s.title AS plan_title, ph.name AS phase_name,
-            p.is_review, p.review_round, s.status AS plan_status, s.deadline AS plan_deadline
+            s.status AS plan_status, s.deadline AS plan_deadline
             """;
 
     String JOIN_TABLES = """

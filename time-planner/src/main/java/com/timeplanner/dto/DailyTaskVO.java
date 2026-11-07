@@ -30,10 +30,6 @@ public class DailyTaskVO {
     private String planTitle;
     /** 所属阶段名 */
     private String phaseName;
-    /** 是否复习任务：0/1 */
-    private Integer isReview;
-    /** 复习轮次：1-4 */
-    private Integer reviewRound;
     /** 来源计划状态（月历逐行视图行头用） */
     private String planStatus;
     /** 来源计划截止日期（月历逐行视图行头用） */

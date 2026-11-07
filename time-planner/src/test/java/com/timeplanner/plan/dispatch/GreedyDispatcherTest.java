@@ -183,7 +183,6 @@ class GreedyDispatcherTest {
         task.setSubject("科目" + (id % 2));
         task.setEstMinutes(est);
         task.setPriority(priority);
-        task.setIsReview(0);
         task.setStatus(PlanTask.STATUS_PENDING);
         return new Candidate(task, phaseSeq);
     }

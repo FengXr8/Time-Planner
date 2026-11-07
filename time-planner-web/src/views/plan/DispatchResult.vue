@@ -19,10 +19,6 @@
           <span class="stat-value">{{ result.dispensedCount }}</span>
           <span class="stat-label">条任务排入</span>
         </div>
-        <div class="stat">
-          <span class="stat-value">{{ result.reviewCount }}</span>
-          <span class="stat-label">条复习生成</span>
-        </div>
         <div class="stat" :class="{ warn: result.delayedCount > 0 }">
           <span class="stat-value">{{ result.delayedCount }}</span>
           <span class="stat-label">条延期</span>

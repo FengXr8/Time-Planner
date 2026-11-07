@@ -9,7 +9,6 @@ import java.util.List;
 public record DispatchResultVO(
         boolean isNew,             // false = 重复确认，未产生新数据
         int dispensedCount,        // 新学任务已排入数
-        int reviewCount,           // 复习任务生成数
         int delayedCount,          // 装不进截止日的任务数
         int soloCount,             // 靠"空日独占"排入的任务数
         String capacityWarning,    // 容量不足告警

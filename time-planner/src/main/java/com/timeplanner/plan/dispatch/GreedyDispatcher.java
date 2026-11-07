@@ -79,6 +79,21 @@ public class GreedyDispatcher {
                             LocalDate from,
                             LocalDate deadline,
                             Map<LocalDate, Integer> initialUsed) {
+        return dispatch(candidates, capFn, budgetFn, from, deadline, initialUsed, true);
+    }
+
+    /**
+     * @param allowSolo 是否允许空日独占兜底。初次确认/恢复/重新排期传 true（兜住院容量低于单任务时长的病态场景）；
+     *                  滚动重排传 false（重排不应继承初次确认的独占来悄悄突破周投入上限，方案 §6）。
+     *                  allowSolo=false 时第 3 层独占分支整体跳过，装不进的任务一律进 delayed。
+     */
+    public Outcome dispatch(List<Candidate> candidates,
+                            Function<LocalDate, Integer> capFn,
+                            Function<LocalDate, Integer> budgetFn,
+                            LocalDate from,
+                            LocalDate deadline,
+                            Map<LocalDate, Integer> initialUsed,
+                            boolean allowSolo) {
         List<Placement> placements = new ArrayList<>();
         List<PlanTask> delayed = new ArrayList<>();
         Map<LocalDate, Integer> used = new HashMap<>(initialUsed);
@@ -96,7 +111,7 @@ public class GreedyDispatcher {
             if (placed == null) {
                 placed = place(est, cursor, deadline, used, capFn);
             }
-            if (placed == null && canSolo(est, cursor, deadline, used, soloUsed, soloLimit)) {
+            if (placed == null && allowSolo && canSolo(est, cursor, deadline, used, soloUsed, soloLimit)) {
                 used.merge(cursor, est, Integer::sum);
                 placed = cursor;
                 solo = true;

@@ -40,6 +40,28 @@ public interface DailyTaskUpsertMapper {
     @Update("UPDATE daily_task SET deleted = 1, updated_at = NOW() WHERE id = #{id}")
     int logicalDeleteById(@Param("id") Long id);
 
+    /** Replan：仅移除旧版本未来 TODO 的 PLAN 投影；当日、历史、DONE 和 SKIPPED 均保留。 */
+    @Update("UPDATE daily_task d " +
+            "JOIN plan_task p ON p.id = d.plan_task_id " +
+            "SET d.deleted = 1, d.updated_at = NOW() " +
+            "WHERE p.plan_id = #{planId} AND p.version = #{version} " +
+            "AND d.task_date > #{today} AND d.status = 'TODO' AND d.source = 'PLAN' AND d.deleted = 0")
+    int logicalDeleteFutureTodoProjections(@Param("planId") Long planId,
+                                           @Param("version") Integer version,
+                                           @Param("today") LocalDate today);
+
+    /**
+     * Replan：先按 ID 排序取当前版本可见投影，再由服务逐条 FOR UPDATE 锁定 daily_task。
+     * 锁投影先于 plan_task，匹配打卡回流的写入顺序（daily_task → plan_task）。
+     */
+    @Select("SELECT d.id FROM daily_task d JOIN plan_task p ON p.id = d.plan_task_id " +
+            "WHERE p.plan_id = #{planId} AND p.version = #{version} AND d.deleted = 0 ORDER BY d.id")
+    List<Long> selectActiveProjectionIds(@Param("planId") Long planId,
+                                         @Param("version") Integer version);
+
+    @Select("SELECT id FROM daily_task WHERE id = #{id} AND deleted = 0 FOR UPDATE")
+    Long lockActiveProjection(@Param("id") Long id);
+
     /**
      * 恢复：显式复活已逻辑删除的投影。
      * 唯一键不含 deleted 列，只靠 upsert 会命中 deleted=1 的行而静默失败。
@@ -50,62 +72,6 @@ public interface DailyTaskUpsertMapper {
              WHERE plan_task_id = #{planTaskId} AND task_date = #{taskDate} AND deleted = 1
             """)
     int revive(@Param("planTaskId") Long planTaskId, @Param("taskDate") LocalDate taskDate);
-
-    /**
-     * 恢复：复活复习任务的投影。
-     * 复习任务在暂停时不回 PENDING（否则恢复时会被当成新知重排并挤占容量），
-     * 因此按「已 DISPENSED 的 is_review=1 任务」批量复活。
-     * 暂停跨天后原日期可能已是过去：统一顺延到今天，并同步 plan_task.dispensed_date，
-     * 避免旧日期冒出 TODO、也避免打卡统计与计划任务日期脱节。
-     * 只处理当前版本：replan 后旧版本复习不应被复活。
-     */
-    @Update("""
-            UPDATE daily_task d
-              JOIN plan_task p ON p.id = d.plan_task_id
-              JOIN study_plan sp ON sp.id = p.plan_id
-               SET d.deleted = 0,
-                   d.task_date = GREATEST(d.task_date, #{today}),
-                   d.status = 'TODO',
-                   d.completed_at = NULL,
-                   d.updated_at = NOW(),
-                   p.dispensed_date = GREATEST(p.dispensed_date, #{today})
-             WHERE p.plan_id = #{planId} AND p.version = sp.current_version
-               AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
-            """)
-    int reviveReviewProjections(@Param("planId") Long planId, @Param("today") LocalDate today);
-
-    /**
-     * 恢复前：本次将被复活的复习任务 id（用于复活后的日期校正，避免误改从未删除的复习）。
-     * 条件与 reviveReviewProjections 保持一致。
-     */
-    @Select("""
-            SELECT DISTINCT p.id
-            FROM daily_task d
-            JOIN plan_task p ON p.id = d.plan_task_id
-            JOIN study_plan sp ON sp.id = p.plan_id
-            WHERE p.plan_id = #{planId} AND p.version = sp.current_version
-              AND d.deleted = 1 AND p.status = 'DISPENSED' AND p.is_review = 1
-            """)
-    List<Long> selectRevivableReviewTaskIds(@Param("planId") Long planId);
-
-    /**
-     * 复习日期校正：把某计划任务的未删除投影挪到新日期（复习必须晚于源任务）。
-     * 一个 plan_task 只有一条投影，因此按 plan_task_id 整体更新即可。
-     */
-    @Update("""
-            UPDATE daily_task
-               SET task_date = #{taskDate}, updated_at = NOW()
-             WHERE plan_task_id = #{planTaskId} AND deleted = 0
-            """)
-    int moveProjection(@Param("planTaskId") Long planTaskId, @Param("taskDate") LocalDate taskDate);
-
-    /** 复习轮次越过截止日：整轮裁掉，删除该计划任务的全部未删除投影 */
-    @Update("""
-            UPDATE daily_task
-               SET deleted = 1, updated_at = NOW()
-             WHERE plan_task_id = #{planTaskId} AND deleted = 0
-            """)
-    int logicalDeleteByPlanTaskId(@Param("planTaskId") Long planTaskId);
 
     /**
      * 恢复/重排前统计已占用容量：当前版本在 fromDate 之后未删除投影的日分钟合计。

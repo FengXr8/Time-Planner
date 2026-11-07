@@ -17,9 +17,6 @@
           <div class="body">
             <div class="title-row">
               <span class="title">{{ t.title }}</span>
-              <el-tag v-if="t.isReview === 1" type="warning" effect="plain" size="small">
-                复习 R{{ t.reviewRound || '?' }}
-              </el-tag>
               <el-tag v-if="t.status === 'SKIPPED'" type="info" size="small">已跳过</el-tag>
             </div>
             <div class="subtitle">

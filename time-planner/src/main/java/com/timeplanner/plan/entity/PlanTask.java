@@ -7,8 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
- * 计划任务（对应表 plan_task，意图层产物 + 下发状态回流，含复习任务）
- * 复习任务复用本表：is_review=1 时 review_of_task_id / review_round 必填
+ * 计划任务（对应表 plan_task，意图层产物 + 下发状态回流）
  * status：PENDING/DISPENSED/DONE/DELAYED/CUT/ARCHIVED
  */
 @Data
@@ -46,15 +45,6 @@ public class PlanTask {
 
     /** 1-核心 2-重要 3-可选 */
     private Integer priority;
-
-    /** 是否复习任务：0-否 1-是 */
-    private Integer isReview;
-
-    /** 复习哪个源任务（is_review=1 时必填） */
-    private Long reviewOfTaskId;
-
-    /** 第几轮复习：1/2/3/4 */
-    private Integer reviewRound;
 
     /** 已下发到的日期（NULL=未下发） */
     private LocalDate dispensedDate;

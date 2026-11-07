@@ -78,7 +78,6 @@ public class PlanTreeService {
                 task.setTitle(ts.title());
                 task.setEstMinutes(ts.estMinutes());
                 task.setPriority(ts.priority());
-                task.setIsReview(0);
                 task.setStatus(PlanTask.STATUS_PENDING);
                 taskMapper.insert(task);
             }
