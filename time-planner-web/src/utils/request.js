@@ -18,6 +18,10 @@ request.interceptors.request.use(config => {
 
 request.interceptors.response.use(
   response => {
+    // 文件下载：直接返回 Blob，不走统一 JSON 解析
+    if (response.config.responseType === 'blob') {
+      return response.data
+    }
     const body = response.data
     // 后端统一响应体：{ code, message, data }，code=0 为成功
     if (body && body.code === 0) {
