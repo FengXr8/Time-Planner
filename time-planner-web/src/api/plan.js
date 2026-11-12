@@ -49,3 +49,9 @@ export const confirmReplan = (id, data) =>
 
 /** 版本时间线：按 version 派生 + replan_log 留档 */
 export const getPlanVersions = id => request.get(`/plans/${id}/versions`)
+
+/** 删除未下发计划：仅 DRAFT/GENERATING/FAILED 可删，逻辑删除主表 + 物理清理阶段任务 */
+export const deletePlan = id => request.delete(`/plans/${id}`)
+
+/** 复制草稿计划：仅 DRAFT 可复制，标题追加" 副本"，走 GENERATING + 异步生成 */
+export const copyPlan = id => request.post(`/plans/${id}/copy`)

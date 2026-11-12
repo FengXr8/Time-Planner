@@ -21,4 +21,22 @@ public interface StudyPlanMapper extends BaseMapper<StudyPlan> {
     int advanceVersion(@Param("id") Long id,
                        @Param("expectedVersion") Integer expectedVersion,
                        @Param("newVersion") Integer newVersion);
+
+    /**
+     * 删除未下发计划：仅当状态属于 DRAFT/GENERATING/FAILED 且未被删除时才置 deleted=1。
+     * 自定义 SQL 不走 @TableLogic 自动过滤，需显式带 deleted=0；返回受影响行数供上层判断是否命中。
+     * 状态条件作为 CAS 守卫，避免"校验时可删、执行时状态已变"的竞态。
+     */
+    @Update("UPDATE study_plan SET deleted = 1, updated_at = NOW() " +
+            "WHERE id = #{id} AND status IN ('DRAFT','GENERATING','FAILED') AND deleted = 0")
+    int deleteIfNotDispatched(@Param("id") Long id);
+
+    /**
+     * 生成链路终态推进：仅当状态仍为 GENERATING 且未删除时才置 DRAFT。
+     * 与 deleteIfNotDispatched 配合：若删除先一步置了 deleted=1，此处返回 0 行，
+     * 调用方据此回滚已插入的阶段/任务树，避免删除竞争产生孤儿数据。
+     */
+    @Update("UPDATE study_plan SET status = 'DRAFT', generator = #{generator}, updated_at = NOW() " +
+            "WHERE id = #{id} AND status = 'GENERATING' AND deleted = 0")
+    int markDraftIfGenerating(@Param("id") Long id, @Param("generator") String generator);
 }

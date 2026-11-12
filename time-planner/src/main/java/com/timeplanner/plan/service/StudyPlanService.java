@@ -18,6 +18,8 @@ import com.timeplanner.plan.replan.dto.ReplanPreviewVO;
 import com.timeplanner.plan.replan.dto.ReplanConfirmRequest;
 import com.timeplanner.plan.replan.dto.ReplanResultVO;
 import com.timeplanner.plan.replan.dto.ReplanVersionVO;
+
+import java.math.BigDecimal;
 import com.timeplanner.plan.replan.service.ReplanService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,8 +60,20 @@ public class StudyPlanService {
         this.llmEnabled = "llm".equalsIgnoreCase(generator);
     }
 
+    /**
+     * 校验周末投入不超过每周总时长。
+     * weekendHours 为 null 时跳过（兼容存量），否则必须 ≤ weeklyHours。
+     */
+    private void validateWeekendHours(BigDecimal weeklyHours, BigDecimal weekendHours) {
+        if (weekendHours != null && weeklyHours != null
+                && weekendHours.compareTo(weeklyHours) > 0) {
+            throw new BizException(1013, "周末投入（" + weekendHours + "h）不能超过每周总时长（" + weeklyHours + "h）");
+        }
+    }
+
     /** 创建：落 GENERATING + 触发异步生成；线程池拒绝时同步置 FAILED */
     public PlanDetailVO create(Long userId, PlanCreateRequest req) {
+        validateWeekendHours(req.getWeeklyHours(), req.getWeekendHours());
         if (req.getCategoryId() != null) {
             Category c = categoryMapper.selectById(req.getCategoryId());
             if (c == null || !c.getUserId().equals(userId)) {
@@ -74,6 +88,7 @@ public class StudyPlanService {
         plan.setCategoryId(req.getCategoryId());
         plan.setDeadline(req.getDeadline());
         plan.setWeeklyHours(req.getWeeklyHours());
+        plan.setWeekendHours(req.getWeekendHours());
         plan.setBaseLevel(req.getBaseLevel());
         plan.setSubjects(req.getSubjects());
         plan.setReferenceMaterial(req.getReferenceMaterial());
@@ -90,10 +105,10 @@ public class StudyPlanService {
         return detail(userId, plan.getId());
     }
 
-    /** 我的计划列表（新建在前，过滤 FAILED 避免僵尸记录堆积） */
+    /** 我的计划列表（新建在前；FAILED 不再过滤，交由前端红色标记并提供删除） */
     public List<PlanVO> list(Long userId) {
         return studyPlanMapper.selectList(new QueryWrapper<StudyPlan>()
-                        .eq("user_id", userId).ne("status", StudyPlan.STATUS_FAILED).orderByDesc("id"))
+                        .eq("user_id", userId).orderByDesc("id"))
                 .stream().map(p -> {
                     PlanVO vo = PlanVO.from(p);
                     vo.setLlmEnabled(llmEnabled);
@@ -113,6 +128,7 @@ public class StudyPlanService {
         vo.setCategoryId(base.getCategoryId());
         vo.setDeadline(base.getDeadline());
         vo.setWeeklyHours(base.getWeeklyHours());
+        vo.setWeekendHours(base.getWeekendHours());
         vo.setBaseLevel(base.getBaseLevel());
         vo.setSubjects(base.getSubjects());
         vo.setStatus(base.getStatus());
@@ -134,6 +150,7 @@ public class StudyPlanService {
                 tvo.setId(t.getId());
                 tvo.setSubject(t.getSubject());
                 tvo.setTitle(t.getTitle());
+                tvo.setCompletionCriteria(t.getCompletionCriteria());
                 tvo.setEstMinutes(t.getEstMinutes());
                 tvo.setPriority(t.getPriority());
                 tvo.setStatus(t.getStatus());
@@ -154,7 +171,7 @@ public class StudyPlanService {
         PlanSuggestion suggestion = new PlanSuggestion(plan.getTitle(), req.getPhases().stream()
                 .map(p -> new PhaseSuggestion(p.getName().trim(), p.getGoal(), p.getTasks().stream()
                         .map(t -> new TaskSuggestion(t.getSubject(), t.getTitle().trim(),
-                                t.getEstMinutes(), t.getPriority()))
+                                t.getCompletionCriteria(), t.getEstMinutes(), t.getPriority()))
                         .toList()))
                 .toList());
         treeService.replaceTree(plan.getId(), plan.getCurrentVersion(), suggestion);
@@ -162,8 +179,11 @@ public class StudyPlanService {
         return detail(userId, id);
     }
 
-    /** 参数编辑：deadline / weeklyHours 仅在显式传入且与当前值不同时更新主表 */
+    /** 参数编辑：deadline / weeklyHours / weekendHours 仅在显式传入且与当前值不同时更新主表 */
     private void saveMetaIfChanged(StudyPlan plan, PlanTreeUpdateRequest req) {
+        BigDecimal effWeekly = req.getWeeklyHours() != null ? req.getWeeklyHours() : plan.getWeeklyHours();
+        BigDecimal effWeekend = req.getWeekendHours() != null ? req.getWeekendHours() : plan.getWeekendHours();
+        validateWeekendHours(effWeekly, effWeekend);
         boolean metaChanged = false;
         StudyPlan meta = new StudyPlan();
         meta.setId(plan.getId());
@@ -175,6 +195,12 @@ public class StudyPlanService {
                 && (plan.getWeeklyHours() == null
                 || req.getWeeklyHours().compareTo(plan.getWeeklyHours()) != 0)) {
             meta.setWeeklyHours(req.getWeeklyHours());
+            metaChanged = true;
+        }
+        if (req.getWeekendHours() != null
+                && (plan.getWeekendHours() == null
+                || req.getWeekendHours().compareTo(plan.getWeekendHours()) != 0)) {
+            meta.setWeekendHours(req.getWeekendHours());
             metaChanged = true;
         }
         if (metaChanged) {
@@ -221,9 +247,12 @@ public class StudyPlanService {
                 && !StudyPlan.STATUS_PAUSED.equals(plan.getStatus())) {
             throw new BizException(1009, "仅已确认或已暂停的计划支持调整参数");
         }
-        if (req.getDeadline() == null && req.getWeeklyHours() == null) {
-            throw new BizException(1013, "请至少修改截止日期或每周投入中的一项");
+        if (req.getDeadline() == null && req.getWeeklyHours() == null && req.getWeekendHours() == null) {
+            throw new BizException(1013, "请至少修改截止日期、每周投入或周末投入中的一项");
         }
+        BigDecimal effWeekly = req.getWeeklyHours() != null ? req.getWeeklyHours() : plan.getWeeklyHours();
+        BigDecimal effWeekend = req.getWeekendHours() != null ? req.getWeekendHours() : plan.getWeekendHours();
+        validateWeekendHours(effWeekly, effWeekend);
         StudyPlan meta = new StudyPlan();
         meta.setId(plan.getId());
         if (req.getDeadline() != null) {
@@ -231,6 +260,9 @@ public class StudyPlanService {
         }
         if (req.getWeeklyHours() != null) {
             meta.setWeeklyHours(req.getWeeklyHours());
+        }
+        if (req.getWeekendHours() != null) {
+            meta.setWeekendHours(req.getWeekendHours());
         }
         studyPlanMapper.updateById(meta);
         return detail(userId, id);
@@ -246,6 +278,57 @@ public class StudyPlanService {
     @Transactional(rollbackFor = Exception.class)
     public void complete(Long userId, Long id) {
         dispatchService.complete(getOwned(userId, id));
+    }
+
+    /**
+     * 删除未下发计划（DRAFT / GENERATING / FAILED）。
+     * 实现约束：
+     * 1) 状态条件更新：deleteIfNotDispatched 仅在状态属于允许集合且未删除时置 deleted=1，
+     *    若受影响行数为 0，说明状态已被并发推进（如 GENERATING→DRAFT/CONFIRMED）或已被删除，抛 1009。
+     * 2) 级联清理：study_plan 逻辑删除（保留审计），plan_phase/plan_task 物理删除（表无 deleted 字段）。
+     * 3) 与生成任务并发安全：generateAsync 的终态推进走 markDraftIfGenerating 条件更新，
+     *    若删除先置 deleted=1 则生成方返回 0 行并回滚已插入的树，不会产生孤儿阶段/任务。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long userId, Long id) {
+        StudyPlan plan = getOwned(userId, id);
+        if (!StudyPlan.STATUS_DRAFT.equals(plan.getStatus())
+                && !StudyPlan.STATUS_GENERATING.equals(plan.getStatus())
+                && !StudyPlan.STATUS_FAILED.equals(plan.getStatus())) {
+            throw new BizException(1009, "仅未下发（草稿/生成中/生成失败）的计划支持删除");
+        }
+        int affected = studyPlanMapper.deleteIfNotDispatched(id);
+        if (affected == 0) {
+            // 状态在 getOwned 之后被并发推进（如 GENERATING→DRAFT→CONFIRMED），重新读取后给出准确提示
+            StudyPlan latest = studyPlanMapper.selectById(id);
+            String status = latest != null ? latest.getStatus() : "未知";
+            throw new BizException(1009, "计划状态已变更为 " + status + "，不允许删除");
+        }
+        treeService.deleteTree(id);
+        log.info("[Plan] 未下发计划已删除 planId={} status={}", id, plan.getStatus());
+    }
+
+    /**
+     * 复制 DRAFT 计划：复用原计划参数（标题追加" 副本"），新建计划走 GENERATING + 异步生成。
+     * 不复制旧阶段/任务树，由生成器重新产出，便于用户微调参数后重新生成。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PlanDetailVO copy(Long userId, Long id) {
+        StudyPlan src = getOwned(userId, id);
+        if (!StudyPlan.STATUS_DRAFT.equals(src.getStatus())) {
+            throw new BizException(1009, "仅草稿（DRAFT）状态的计划支持复制");
+        }
+        PlanCreateRequest req = new PlanCreateRequest();
+        req.setTitle(src.getTitle() + " 副本");
+        req.setGoalType(src.getGoalType());
+        req.setCategoryId(src.getCategoryId());
+        req.setDeadline(src.getDeadline());
+        req.setWeeklyHours(src.getWeeklyHours());
+        req.setWeekendHours(src.getWeekendHours());
+        req.setBaseLevel(src.getBaseLevel());
+        req.setSubjects(src.getSubjects());
+        req.setReferenceMaterial(src.getReferenceMaterial());
+        return create(userId, req);
     }
 
     /** 进度统计（模块 F 前置） */

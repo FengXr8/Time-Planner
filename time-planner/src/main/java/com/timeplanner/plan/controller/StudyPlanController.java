@@ -139,6 +139,23 @@ public class StudyPlanController {
         return Result.ok();
     }
 
+    /** 删除未下发计划：DRAFT / GENERATING / FAILED 可删，状态条件更新 + 级联清理阶段任务 */
+    @DeleteMapping("/{id}")
+    @RequirePermission("plan:delete")
+    public Result<Void> delete(@RequestAttribute("currentUserId") Long userId,
+                               @PathVariable Long id) {
+        studyPlanService.delete(userId, id);
+        return Result.ok();
+    }
+
+    /** 复制草稿计划：仅 DRAFT 可复制，标题追加" 副本"，走 GENERATING + 异步生成 */
+    @PostMapping("/{id}/copy")
+    @RequirePermission("plan:edit")
+    public Result<PlanDetailVO> copy(@RequestAttribute("currentUserId") Long userId,
+                                     @PathVariable Long id) {
+        return Result.ok(studyPlanService.copy(userId, id));
+    }
+
     /** 滚动重排预览（只读不落库）：统计摘要 + 候选集 + 禁独占排程 + 裁剪编排 + diff + snapshot hash */
     @PostMapping("/{id}/replan/preview")
     @RequirePermission("plan:edit")

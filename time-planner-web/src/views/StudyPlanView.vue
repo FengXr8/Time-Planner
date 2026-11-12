@@ -13,7 +13,23 @@
           </div>
         </div>
       </template>
-      <el-table :data="plans" v-loading="loading" empty-text="还没有计划，点击右上角创建">
+      <div class="list-toolbar">
+        <el-select v-model="filterStatus" placeholder="全部状态" clearable size="small" style="width: 140px">
+          <el-option label="生成中" value="GENERATING" />
+          <el-option label="草稿" value="DRAFT" />
+          <el-option label="已确认" value="CONFIRMED" />
+          <el-option label="已暂停" value="PAUSED" />
+          <el-option label="已完成" value="COMPLETED" />
+          <el-option label="生成失败" value="FAILED" />
+        </el-select>
+        <el-select v-model="sortBy" size="small" style="width: 170px">
+          <el-option label="最新创建" value="created_desc" />
+          <el-option label="最早创建" value="created_asc" />
+          <el-option label="截止日期 近→远" value="deadline_asc" />
+          <el-option label="截止日期 远→近" value="deadline_desc" />
+        </el-select>
+      </div>
+      <el-table :data="filteredPlans" v-loading="loading" empty-text="还没有计划，点击右上角创建">
         <el-table-column prop="title" label="目标" min-width="180" />
         <el-table-column label="类型" width="90">
           <template #default="{ row }">
@@ -33,7 +49,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="300">
+        <el-table-column label="操作" width="380">
           <template #default="{ row }">
             <el-button v-if="row.status === 'GENERATING'" link type="primary" size="small"
                        @click="enterGenerating(row)">查看进度</el-button>
@@ -41,6 +57,8 @@
                        @click="enterPreview(row.id)">预览 / 编辑</el-button>
             <el-button v-if="row.status === 'DRAFT'" link type="success" size="small"
                        @click="enterPreviewAndConfirm(row.id)">确认下发</el-button>
+            <el-button v-if="row.status === 'DRAFT'" link type="primary" size="small"
+                       @click="onCopy(row)">复制</el-button>
             <el-button v-if="['CONFIRMED', 'PAUSED', 'COMPLETED'].includes(row.status)"
                        link type="info" size="small" @click="openProgress(row)">执行情况</el-button>
             <el-button v-if="row.status === 'CONFIRMED'" link type="success" size="small"
@@ -53,6 +71,8 @@
                        @click="onComplete(row)">完成</el-button>
             <el-button v-if="row.status === 'FAILED'" link type="warning" size="small"
                        @click="enterGenerating(row)">查看</el-button>
+            <el-button v-if="['DRAFT', 'GENERATING', 'FAILED'].includes(row.status)"
+                       link type="danger" size="small" @click="onDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -85,10 +105,10 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { completePlan, createPlan, getPlan, listPlans, pausePlan, resumePlan } from '../api/plan'
+import { completePlan, copyPlan, createPlan, deletePlan, getPlan, listPlans, pausePlan, resumePlan } from '../api/plan'
 import GoalFormStep from './plan/GoalFormStep.vue'
 import GeneratingPanel from './plan/GeneratingPanel.vue'
 import PlanPreviewStep from './plan/PlanPreviewStep.vue'
@@ -112,6 +132,32 @@ const replanPlan = ref(null)
 
 const statusText = s => ({ GENERATING: '生成中', DRAFT: '草稿', CONFIRMED: '已确认', PAUSED: '已暂停', COMPLETED: '已完成', FAILED: '生成失败' }[s] || s)
 const statusType = s => ({ GENERATING: 'warning', DRAFT: 'primary', CONFIRMED: 'success', FAILED: 'danger' }[s] || 'info')
+
+// 列表筛选与排序（纯前端，不调后端）
+const filterStatus = ref('')
+const sortBy = ref('created_desc')
+const filteredPlans = computed(() => {
+  let list = plans.value
+  if (filterStatus.value) {
+    list = list.filter(p => p.status === filterStatus.value)
+  }
+  const sorted = [...list]
+  switch (sortBy.value) {
+    case 'created_asc':
+      sorted.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      break
+    case 'deadline_asc':
+      sorted.sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
+      break
+    case 'deadline_desc':
+      sorted.sort((a, b) => new Date(b.deadline) - new Date(a.deadline))
+      break
+    case 'created_desc':
+    default:
+      sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  }
+  return sorted
+})
 
 const loadList = async () => {
   loading.value = true
@@ -234,6 +280,32 @@ const onComplete = async row => {
   } catch { /* 拦截器已提示 */ }
 }
 
+const onDelete = async row => {
+  try {
+    await ElMessageBox.confirm(
+      `删除后不可恢复，确定删除「${row.title}」吗？`,
+      '删除计划',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await deletePlan(row.id)
+    ElMessage.success('已删除')
+    loadList()
+  } catch { /* 拦截器已提示 */ }
+}
+
+const onCopy = async row => {
+  try {
+    const res = await copyPlan(row.id)
+    activePlanId.value = res.id
+    mode.value = 'generating'
+    ElMessage.success('已复制，正在重新生成')
+  } catch { /* 拦截器已提示 */ }
+}
+
 const enterGenerating = row => {
   activePlanId.value = row.id
   mode.value = 'generating'
@@ -269,4 +341,5 @@ onMounted(() => {
 <style scoped>
 .list-header { display: flex; justify-content: space-between; align-items: center; }
 .list-actions { display: flex; gap: 8px; }
+.list-toolbar { display: flex; gap: 12px; margin-bottom: 12px; }
 </style>
