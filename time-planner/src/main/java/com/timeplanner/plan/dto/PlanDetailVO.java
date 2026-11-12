@@ -38,6 +38,7 @@ public class PlanDetailVO extends PlanVO {
         private Long id;
         private String subject;
         private String title;
+        private String completionCriteria;
         private Integer estMinutes;
         private Integer priority;
         private String status;
@@ -48,6 +49,8 @@ public class PlanDetailVO extends PlanVO {
         public void setSubject(String subject) { this.subject = subject; }
         public String getTitle() { return title; }
         public void setTitle(String title) { this.title = title; }
+        public String getCompletionCriteria() { return completionCriteria; }
+        public void setCompletionCriteria(String completionCriteria) { this.completionCriteria = completionCriteria; }
         public Integer getEstMinutes() { return estMinutes; }
         public void setEstMinutes(Integer estMinutes) { this.estMinutes = estMinutes; }
         public Integer getPriority() { return priority; }

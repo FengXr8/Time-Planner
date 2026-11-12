@@ -24,12 +24,18 @@ public class PlanTreeUpdateRequest {
     @DecimalMax(value = "70", message = "每周投入不超过 70 小时")
     private BigDecimal weeklyHours;
 
+    @DecimalMin(value = "0", message = "周末投入不能为负")
+    @DecimalMax(value = "70", message = "周末投入不超过 70 小时")
+    private BigDecimal weekendHours;
+
     public List<Phase> getPhases() { return phases; }
     public void setPhases(List<Phase> phases) { this.phases = phases; }
     public LocalDate getDeadline() { return deadline; }
     public void setDeadline(LocalDate deadline) { this.deadline = deadline; }
     public BigDecimal getWeeklyHours() { return weeklyHours; }
     public void setWeeklyHours(BigDecimal weeklyHours) { this.weeklyHours = weeklyHours; }
+    public BigDecimal getWeekendHours() { return weekendHours; }
+    public void setWeekendHours(BigDecimal weekendHours) { this.weekendHours = weekendHours; }
 
     public static class Phase {
         @NotBlank(message = "阶段名不能为空")
@@ -54,6 +60,8 @@ public class PlanTreeUpdateRequest {
         @NotBlank(message = "任务标题不能为空")
         @Size(max = 200)
         private String title;
+        @Size(max = 500, message = "完成标准最长 500 字")
+        private String completionCriteria;
         @NotNull(message = "预估时长不能为空")
         @Min(value = 30, message = "单任务时长 30~180 分钟")
         @Max(value = 180, message = "单任务时长 30~180 分钟")
@@ -67,6 +75,8 @@ public class PlanTreeUpdateRequest {
         public void setSubject(String subject) { this.subject = subject; }
         public String getTitle() { return title; }
         public void setTitle(String title) { this.title = title; }
+        public String getCompletionCriteria() { return completionCriteria; }
+        public void setCompletionCriteria(String completionCriteria) { this.completionCriteria = completionCriteria; }
         public Integer getEstMinutes() { return estMinutes; }
         public void setEstMinutes(Integer estMinutes) { this.estMinutes = estMinutes; }
         public Integer getPriority() { return priority; }

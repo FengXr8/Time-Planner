@@ -27,7 +27,7 @@ class PlanRuleValidatorTest {
     }
 
     private TaskSuggestion task(String subject, String title, int est, int priority) {
-        return new TaskSuggestion(subject, title, est, priority);
+        return new TaskSuggestion(subject, title, null, est, priority);
     }
 
     private PlanSuggestion suggestionOf(List<PhaseSuggestion> phases) {

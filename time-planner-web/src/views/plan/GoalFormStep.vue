@@ -21,6 +21,10 @@
         <el-input-number v-model="form.weeklyHours" :min="0.5" :max="70" :step="0.5" />
         <span style="margin-left: 8px; color: #909399">小时</span>
       </el-form-item>
+      <el-form-item label="周末可投入" prop="weekendHours">
+        <el-input-number v-model="form.weekendHours" :min="0" :max="form.weeklyHours" :step="0.5" :controls="false" />
+        <span style="margin-left: 8px; color: #909399">小时（默认 0 = 不安排周末学习）</span>
+      </el-form-item>
       <el-form-item label="当前基础" prop="baseLevel">
         <el-select v-model="form.baseLevel" style="width: 220px">
           <el-option label="零基础" value="ZERO" />
@@ -72,6 +76,7 @@ const form = reactive({
   goalType: 'EXAM',
   deadline: '',
   weeklyHours: 10,
+  weekendHours: 0,
   baseLevel: 'BASIC',
   subjects: [],
   categoryId: null,

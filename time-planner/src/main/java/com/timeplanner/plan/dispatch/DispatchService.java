@@ -293,11 +293,24 @@ public class DispatchService {
 
         int capPerDay = capFn.apply(from);
         int budgetPerDay = Math.max(1, (int) Math.floor(capPerDay * newTaskRatio));
+        // 周中/周末单日容量（封顶后），取一个确定的周一/周六计算
+        int weekdayCapMinutes = capFn.apply(from.with(DayOfWeek.MONDAY));
+        int weekendCapMinutes = capFn.apply(from.with(DayOfWeek.SATURDAY));
+        // 逐周冲突：当周总需 > 当周总容量时标记
+        List<DispatchPreviewVO.WeekConflict> weekConflicts = weeks.stream()
+                .map(w -> {
+                    int over = Math.max(0, w.totalMinutes() - w.capMinutes());
+                    return new DispatchPreviewVO.WeekConflict(
+                            w.weekIndex(), w.startDate(), w.endDate(),
+                            w.totalMinutes(), w.capMinutes(), over, over > 0);
+                })
+                .toList();
         List<DelayedTaskVO> delayedTasks = outcome.delayed().stream()
                 .map(t -> new DelayedTaskVO(t.getTitle(), t.getSubject(),
                         t.getEstMinutes(), t.getPriority()))
                 .toList();
-        return new DispatchPreviewVO(capPerDay, budgetPerDay, weeks, days,
+        return new DispatchPreviewVO(capPerDay, budgetPerDay, weekdayCapMinutes, weekendCapMinutes,
+                totalEst, totalCap, weekConflicts, weeks, days,
                 outcome.delayed().size(), outcome.soloCount(), delayedTasks, overDeadline, warning);
     }
 

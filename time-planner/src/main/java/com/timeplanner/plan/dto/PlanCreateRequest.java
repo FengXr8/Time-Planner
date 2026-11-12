@@ -31,6 +31,15 @@ public class PlanCreateRequest {
     @DecimalMax(value = "70", message = "每周最多 70 小时")
     private BigDecimal weeklyHours;
 
+    /**
+     * 周末可投入小时数（可空）。
+     * null=沿用 7 日均摊，0=周末不学习，>0=周末/周中拆分。
+     * 服务层校验 weekendHours ≤ weeklyHours。
+     */
+    @DecimalMin(value = "0", message = "周末投入不能为负")
+    @DecimalMax(value = "70", message = "周末投入最多 70 小时")
+    private BigDecimal weekendHours;
+
     @NotNull(message = "基础水平不能为空")
     @Pattern(regexp = "ZERO|BASIC|INTERMEDIATE|ADVANCED", message = "基础水平仅支持 ZERO/BASIC/INTERMEDIATE/ADVANCED")
     private String baseLevel = "BASIC";
@@ -51,6 +60,8 @@ public class PlanCreateRequest {
     public void setDeadline(LocalDate deadline) { this.deadline = deadline; }
     public BigDecimal getWeeklyHours() { return weeklyHours; }
     public void setWeeklyHours(BigDecimal weeklyHours) { this.weeklyHours = weeklyHours; }
+    public BigDecimal getWeekendHours() { return weekendHours; }
+    public void setWeekendHours(BigDecimal weekendHours) { this.weekendHours = weekendHours; }
     public String getBaseLevel() { return baseLevel; }
     public void setBaseLevel(String baseLevel) { this.baseLevel = baseLevel; }
     public List<String> getSubjects() { return subjects; }

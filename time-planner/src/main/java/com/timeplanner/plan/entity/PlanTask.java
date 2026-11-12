@@ -40,6 +40,9 @@ public class PlanTask {
     /** 任务标题（具体到科目与内容单元） */
     private String title;
 
+    /** 完成标准：做完哪些题/产出什么笔记/通过什么自测（可空） */
+    private String completionCriteria;
+
     /** 预估时长（分钟） */
     private Integer estMinutes;
 

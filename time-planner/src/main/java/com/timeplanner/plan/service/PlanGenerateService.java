@@ -72,11 +72,15 @@ public class PlanGenerateService {
             PlanRuleValidator.ValidationResult vr = validator.validate(suggestion, ctx);
             treeService.replaceTree(planId, plan.getCurrentVersion(), vr.suggestion());
 
-            StudyPlan upd = new StudyPlan();
-            upd.setId(planId);
-            upd.setStatus(StudyPlan.STATUS_DRAFT);
-            upd.setGenerator(generatorTag);
-            studyPlanMapper.updateById(upd);
+            // 条件状态推进：仅当仍为 GENERATING 且未删除时才置 DRAFT。
+            // 与 deleteIfNotDispatched 配合实现删除竞争安全：若删除先一步置 deleted=1，
+            // 此处返回 0 行，需回滚刚插入的阶段/任务树，避免孤儿数据。
+            int affected = studyPlanMapper.markDraftIfGenerating(planId, generatorTag);
+            if (affected == 0) {
+                log.warn("[PlanGenerate] planId={} 生成完成但状态已变更（可能被删除），回滚已插入的树", planId);
+                treeService.deleteTree(planId);
+                return;
+            }
             log.info("[PlanGenerate] planId={} 生成完成 generator={} 修正{}项 警告{}项",
                     planId, generatorTag, vr.corrections().size(), vr.warnings().size());
         } catch (Exception e) {

@@ -111,7 +111,7 @@ public class PlanRuleValidator {
                     priorityFixed++;
                     pri = 2;
                 }
-                tasks.add(new TaskSuggestion(t.subject(), t.title(), est, pri));
+                tasks.add(new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(), est, pri));
             }
             normalized.add(new PhaseSuggestion(p.name(), p.goal(), tasks));
         }
@@ -130,7 +130,7 @@ public class PlanRuleValidator {
             List<PhaseSuggestion> scaled = new ArrayList<>();
             for (PhaseSuggestion p : phases) {
                 List<TaskSuggestion> tasks = p.tasks().stream()
-                        .map(t -> new TaskSuggestion(t.subject(), t.title(),
+                        .map(t -> new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(),
                                 Math.max(1, (int) Math.round(t.estMinutes() * ratio)), t.priority()))
                         .toList();
                 scaled.add(new PhaseSuggestion(p.name(), p.goal(), tasks));

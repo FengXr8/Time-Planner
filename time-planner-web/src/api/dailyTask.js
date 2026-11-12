@@ -21,3 +21,15 @@ export const changeDailyTaskStatus = (id, status) =>
 
 /** 删除（仅手工任务） */
 export const deleteDailyTask = id => request.delete(`/daily-tasks/${id}`)
+
+/** 顺延任务到指定日期（targetDate: yyyy-MM-dd） */
+export const deferDailyTask = (id, targetDate) =>
+  request.post(`/daily-tasks/${id}/defer`, { targetDate })
+
+/** 拆分任务（仅手工任务；splitMinutes: number[]，至少 2 段） */
+export const splitDailyTask = (id, splitMinutes) =>
+  request.post(`/daily-tasks/${id}/split`, { splitMinutes })
+
+/** 缩短任务预估时长（newMinutes: number） */
+export const shortenDailyTask = (id, newMinutes) =>
+  request.put(`/daily-tasks/${id}/shorten`, { newMinutes })

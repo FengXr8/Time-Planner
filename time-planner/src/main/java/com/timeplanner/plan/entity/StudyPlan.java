@@ -56,6 +56,14 @@ public class StudyPlan {
     /** 每周可投入小时数 */
     private BigDecimal weeklyHours;
 
+    /**
+     * 周末（周六+周日）可投入小时数。
+     * null：兼容存量计划，沿用 7 日均摊；
+     * 0：周末不安排学习，容量全部分摊到 5 个周中日；
+     * >0：周中容量 = (weeklyHours - weekendHours) * 60 / 5，周末容量 = weekendHours * 60 / 2。
+     */
+    private BigDecimal weekendHours;
+
     /** ZERO / BASIC / INTERMEDIATE / ADVANCED */
     private String baseLevel;
 

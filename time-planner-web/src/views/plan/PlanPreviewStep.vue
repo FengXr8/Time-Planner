@@ -22,6 +22,10 @@
         <el-input-number v-model="meta.weeklyHours" :min="0.5" :max="70" :step="0.5" size="small"
                          controls-position="right" style="width: 120px" />
         <span class="unit">小时</span>
+        <span class="meta-label">周末投入</span>
+        <el-input-number v-model="meta.weekendHours" :min="0" :max="meta.weeklyHours" :step="0.5" size="small"
+                         :controls="false" style="width: 100px" />
+        <span class="unit">小时</span>
         <el-button size="small" type="primary" plain :loading="savingMeta" @click="saveMeta">保存参数</el-button>
       </div>
 
@@ -41,9 +45,15 @@
                 <el-input v-model="row.subject" size="small" maxlength="50" />
               </template>
             </el-table-column>
-            <el-table-column label="任务标题">
+            <el-table-column label="任务标题" min-width="180">
               <template #default="{ row }">
                 <el-input v-model="row.title" size="small" maxlength="200" />
+              </template>
+            </el-table-column>
+            <el-table-column label="完成标准" min-width="200">
+              <template #default="{ row }">
+                <el-input v-model="row.completionCriteria" size="small" maxlength="500"
+                          placeholder="做完哪些题/产出什么/通过什么自测（可选）" />
               </template>
             </el-table-column>
             <el-table-column label="时长(分钟)" width="150">
@@ -110,6 +120,41 @@
             <span>预计延期 <b class="warn">{{ preview.predictedDelayedCount }}</b> 条</span>
             <span>空日独占 <b>{{ preview.predictedSoloCount }}</b> 条</span>
           </div>
+
+          <!-- 可行性检查：总需 vs 总可用 -->
+          <div class="feasibility">
+            <div class="feas-row">
+              <span>任务总需时长</span>
+              <b>{{ fmtMin(preview.totalNeededMinutes) }}</b>
+            </div>
+            <div class="feas-row">
+              <span>截止日前总可用</span>
+              <b :class="{ 'over': preview.totalNeededMinutes > preview.totalAvailableMinutes }">
+                {{ fmtMin(preview.totalAvailableMinutes) }}
+              </b>
+            </div>
+            <div class="feas-row">
+              <span>周中单日容量 / 周末单日容量</span>
+              <b>{{ preview.weekdayCapMinutes }} / {{ preview.weekendCapMinutes }} 分钟</b>
+            </div>
+            <div v-if="preview.totalNeededMinutes > preview.totalAvailableMinutes" class="feas-gap">
+              <el-tag type="danger">缺口 {{ fmtMin(preview.totalNeededMinutes - preview.totalAvailableMinutes) }}</el-tag>
+              <span>任务总时长超过可用容量，必然有任务延期。建议减少任务范围、增加每周投入或延长截止日期。</span>
+            </div>
+          </div>
+
+          <!-- 逐周冲突 -->
+          <div v-if="weekConflictCount > 0" class="week-conflicts">
+            <div class="conflict-title">
+              <el-tag type="warning">逐周冲突（{{ weekConflictCount }} 周超容）</el-tag>
+            </div>
+            <div v-for="w in preview.weekConflicts.filter(x => x.overCap)" :key="w.weekIndex" class="conflict-item">
+              第 {{ w.weekIndex }} 周（{{ w.startDate }} ~ {{ w.endDate }}）：
+              安排 <b>{{ fmtMin(w.loadMinutes) }}</b>，容量 {{ fmtMin(w.capMinutes) }}，
+              <span class="over">超 {{ fmtMin(w.overMinutes) }}</span>
+            </div>
+          </div>
+
           <div v-if="capBelowMin" class="adjust-row">
             <el-button size="small" type="warning" plain @click="goAdjust">去调整参数</el-button>
           </div>
@@ -149,7 +194,8 @@ const startFrom = ref('TOMORROW')
 // 计划参数：可编辑，保存时随任务树一起提交
 const meta = reactive({
   deadline: props.plan.deadline || '',
-  weeklyHours: Number(props.plan.weeklyHours ?? 10)
+  weeklyHours: Number(props.plan.weeklyHours ?? 10),
+  weekendHours: props.plan.weekendHours != null ? Number(props.plan.weekendHours) : null
 })
 
 // 深拷贝为可编辑草稿，不直接改 props
@@ -158,7 +204,9 @@ const draft = reactive({
     name: p.name,
     goal: p.goal,
     tasks: p.tasks.map(t => ({
-      subject: t.subject, title: t.title, estMinutes: t.estMinutes, priority: t.priority
+      subject: t.subject, title: t.title,
+      completionCriteria: t.completionCriteria || '',
+      estMinutes: t.estMinutes, priority: t.priority
     }))
   }))
 })
@@ -173,21 +221,31 @@ const isPastDate = d => {
 
 const capBelowMin = computed(() => !!preview.value && preview.value.capPerDay < 30)
 
+const weekConflictCount = computed(() =>
+  preview.value ? preview.value.weekConflicts.filter(w => w.overCap).length : 0)
+
 const capacityText = computed(() => {
   if (!preview.value) return ''
   return `每周 ${meta.weeklyHours}h → 日均约 ${preview.value.capPerDay} 分钟（新学预算 ${preview.value.budgetPerDay} 分钟）`
 })
 
+const fmtMin = m => {
+  if (m == null) return '-'
+  const h = Math.floor(m / 60)
+  const min = m % 60
+  return h > 0 ? `${h}h${min > 0 ? min + 'm' : ''}` : `${min}m`
+}
+
 const addTask = phase => {
   phase.tasks.push({
-    subject: props.plan.subjects?.[0] || '', title: '', estMinutes: 60, priority: 2
+    subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2
   })
 }
 
 const addPhase = () => {
   draft.phases.push({
     name: `第 ${draft.phases.length + 1} 阶段`, goal: '',
-    tasks: [{ subject: props.plan.subjects?.[0] || '', title: '', estMinutes: 60, priority: 2 }]
+    tasks: [{ subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2 }]
   })
   activeNames.value.push(draft.phases.length - 1)
 }
@@ -228,7 +286,8 @@ const validateMeta = () => {
 const buildPayload = () => ({
   phases: draft.phases,
   deadline: meta.deadline,
-  weeklyHours: meta.weeklyHours
+  weeklyHours: meta.weeklyHours,
+  weekendHours: meta.weekendHours
 })
 
 const save = async () => {
@@ -251,6 +310,7 @@ const saveMeta = async () => {
     const updated = await updatePlanTree(props.plan.id, buildPayload())
     meta.deadline = updated.deadline
     meta.weeklyHours = Number(updated.weeklyHours ?? meta.weeklyHours)
+    meta.weekendHours = updated.weekendHours != null ? Number(updated.weekendHours) : meta.weekendHours
     ElMessage.success('计划参数已保存')
     if (previewDialog.value) {
       await fetchPreview()
@@ -346,4 +406,19 @@ onMounted(() => {
 .preview-summary { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: #606266; margin-bottom: 10px; }
 .preview-summary .warn { color: #e6a23c; }
 .adjust-row { margin-bottom: 10px; }
+.feasibility {
+  background: #fafafa;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.feas-row { display: flex; justify-content: space-between; padding: 3px 0; color: #606266; }
+.feas-row b { color: #303133; }
+.feas-row b.over { color: #f56c6c; }
+.feas-gap { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: #f56c6c; font-size: 12px; }
+.week-conflicts { margin-bottom: 10px; font-size: 13px; }
+.conflict-title { margin-bottom: 6px; }
+.conflict-item { padding: 3px 0; color: #606266; }
+.conflict-item .over { color: #f56c6c; font-weight: 600; }
 </style>

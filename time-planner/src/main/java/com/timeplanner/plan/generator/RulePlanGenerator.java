@@ -41,6 +41,17 @@ public class RulePlanGenerator implements PlanGenerator {
     private static final int EXAM_UNIT = 60;
     private static final int SKILL_UNIT = 45;
 
+    private static final String[] EXAM_CRITERIA_FMT = {
+            "完成%s第%d单元基础习题，正确率≥70%%，整理错题笔记",
+            "完成%s第%d单元专项题型训练，总结解题套路，正确率≥75%%",
+            "限时完成%s第%d套真题，对照解析订正，得分率≥60%%",
+            "回顾%s第%d讲高频考点，完成查漏补缺自测，覆盖全部错题"};
+    private static final String[] SKILL_CRITERIA_FMT = {
+            "跑通%s第%d课示例，能独立复述核心概念并产出笔记",
+            "完成%s第%d组分解训练，连续 3 次无差错",
+            "完成%s第%d课综合练习，产出可运行成果并附说明",
+            "打磨%s第%d项成果，完成 1 次模拟展示并记录反馈"};
+
     @Override
     public String name() {
         return "RULE";
@@ -52,6 +63,7 @@ public class RulePlanGenerator implements PlanGenerator {
         String[] phaseNames = skill ? SKILL_PHASES : EXAM_PHASES;
         String[] goals = skill ? SKILL_GOALS : EXAM_GOALS;
         String[] fmts = skill ? SKILL_TASK_FMT : EXAM_TASK_FMT;
+        String[] criteriaFmts = skill ? SKILL_CRITERIA_FMT : EXAM_CRITERIA_FMT;
         int phaseCount = ctx.daysLeft() < 30 ? 3 : 4;
         int unit = skill ? SKILL_UNIT : EXAM_UNIT;
 
@@ -70,7 +82,8 @@ public class RulePlanGenerator implements PlanGenerator {
                 for (int n = 1; n <= perPhaseSubject; n++) {
                     int priority = idx < total * 0.6 ? 1 : (idx < total * 0.9 ? 2 : 3);
                     idx++;
-                    tasks.add(new TaskSuggestion(subject, String.format(fmts[p], subject, n), unit, priority));
+                    tasks.add(new TaskSuggestion(subject, String.format(fmts[p], subject, n),
+                            String.format(criteriaFmts[p], subject, n), unit, priority));
                 }
             }
             phases.add(new PhaseSuggestion(phaseNames[p], goals[p], tasks));

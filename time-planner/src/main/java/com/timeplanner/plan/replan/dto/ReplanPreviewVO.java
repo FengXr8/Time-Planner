@@ -24,10 +24,16 @@ public record ReplanPreviewVO(
         List<DelayedTaskVO> delayed,      // 优先级 1 未排入（不可裁剪）
         DiffSummary diff,                 // 原排期 vs 新排期差异摘要
         List<LocalDate> overCapacityDays, // 超容量日（禁独占后实际负荷 > cap 的日期）
+        boolean goalAtRisk,               // 核心任务(P1)是否有延期，可能影响目标达成
+        String goalRiskText,              // 目标风险提示文案
         String warning
 ) {
 
-    /** 新排期条目：status=DISPENSED（已排入）/ DELAYED（优先级1未排入） */
+    /**
+     * 新排期条目：status=DISPENSED（已排入）/ DELAYED（优先级1未排入）
+     * reason：变更原因 KEPT（保留原日期）/ MOVED（移动）/ REJOINED（重新加入）/ DELAYED（延期）/ CUT（裁剪）
+     * fromDate：原下发日期（MOVED/REJOINED 时展示"原日期→新日期"）
+     */
     public record PlacementVO(
             Long taskId,
             String title,
@@ -35,7 +41,9 @@ public record ReplanPreviewVO(
             Integer estMinutes,
             Integer priority,
             LocalDate date,
-            String status
+            String status,
+            String reason,
+            LocalDate fromDate
     ) {
     }
 

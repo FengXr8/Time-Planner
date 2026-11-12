@@ -47,6 +47,10 @@
             <el-alert v-if="preview.warning" type="warning" show-icon :closable="false"
                       :title="preview.warning" style="margin-bottom: 12px" />
 
+            <!-- 目标风险：核心任务延期可能影响目标达成 -->
+            <el-alert v-if="preview.goalAtRisk" type="error" show-icon :closable="false"
+                      :title="preview.goalRiskText" style="margin-bottom: 12px" />
+
             <div v-if="preview.overCapacityDays && preview.overCapacityDays.length" class="over-cap">
               <span class="label">超容量日：</span>
               <el-tag v-for="d in preview.overCapacityDays" :key="d" size="small" type="warning"
@@ -94,9 +98,12 @@
                 <div v-for="t in g.tasks" :key="t.taskId" class="task-line">
                   <span class="task-title">{{ t.title }}</span>
                   <span class="task-meta">{{ t.subject || '—' }} · P{{ t.priority }} · {{ t.estMinutes }} 分钟</span>
-                  <el-tag size="small" :type="t.status === 'DISPENSED' ? 'success' : 'warning'">
-                    {{ t.status === 'DISPENSED' ? '已排入' : '延期' }}
+                  <el-tag v-if="t.reason === 'KEPT'" size="small" type="info">保留原日期</el-tag>
+                  <el-tag v-else-if="t.reason === 'MOVED'" size="small" type="warning">
+                    {{ t.fromDate }} → {{ t.date }}
                   </el-tag>
+                  <el-tag v-else-if="t.reason === 'REJOINED'" size="small" type="success">重新加入</el-tag>
+                  <el-tag v-else size="small" type="danger">延期</el-tag>
                 </div>
               </div>
             </div>

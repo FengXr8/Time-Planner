@@ -76,11 +76,33 @@ public class PlanTreeService {
                 task.setVersion(version);
                 task.setSubject(ts.subject());
                 task.setTitle(ts.title());
+                task.setCompletionCriteria(ts.completionCriteria());
                 task.setEstMinutes(ts.estMinutes());
                 task.setPriority(ts.priority());
                 task.setStatus(PlanTask.STATUS_PENDING);
                 taskMapper.insert(task);
             }
+        }
+    }
+
+    /**
+     * 物理删除某计划的全部阶段与任务（跨所有 version）。
+     * 复用 replaceTree 的"先查主键再按 id 批量删除"模式，避免空结果加 gap lock 引发相邻 plan_id 死锁。
+     * 供未下发计划删除时级联清理使用；plan_phase / plan_task 表无 deleted 字段，只能物理删除。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteTree(Long planId) {
+        List<Long> taskIds = taskMapper.selectObjs(new QueryWrapper<PlanTask>()
+                        .select("id").eq("plan_id", planId))
+                .stream().map(o -> ((Number) o).longValue()).toList();
+        if (!taskIds.isEmpty()) {
+            taskMapper.deleteBatchIds(taskIds);
+        }
+        List<Long> phaseIds = phaseMapper.selectObjs(new QueryWrapper<PlanPhase>()
+                        .select("id").eq("plan_id", planId))
+                .stream().map(o -> ((Number) o).longValue()).toList();
+        if (!phaseIds.isEmpty()) {
+            phaseMapper.deleteBatchIds(phaseIds);
         }
     }
 

@@ -37,7 +37,12 @@
                 <el-dropdown-item v-else-if="t.status === 'DONE'" command="record">
                   {{ hasRecord(t) ? '编辑补记' : '补记时间' }}
                 </el-dropdown-item>
-                <el-dropdown-item v-else command="skip">跳过</el-dropdown-item>
+                <template v-else-if="t.status === 'TODO'">
+                  <el-dropdown-item command="skip">跳过</el-dropdown-item>
+                  <el-dropdown-item command="defer">顺延到…</el-dropdown-item>
+                  <el-dropdown-item v-if="t.source === 'MANUAL'" command="split">拆分</el-dropdown-item>
+                  <el-dropdown-item command="shorten">缩短时长</el-dropdown-item>
+                </template>
                 <template v-if="t.source === 'MANUAL'">
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
@@ -81,7 +86,12 @@
                 <el-dropdown-item v-else-if="t.status === 'DONE'" command="record">
                   {{ hasRecord(t) ? '编辑补记' : '补记时间' }}
                 </el-dropdown-item>
-                <el-dropdown-item v-else command="skip">跳过</el-dropdown-item>
+                <template v-else-if="t.status === 'TODO'">
+                  <el-dropdown-item command="skip">跳过</el-dropdown-item>
+                  <el-dropdown-item command="defer">顺延到…</el-dropdown-item>
+                  <el-dropdown-item v-if="t.source === 'MANUAL'" command="split">拆分</el-dropdown-item>
+                  <el-dropdown-item command="shorten">缩短时长</el-dropdown-item>
+                </template>
                 <template v-if="t.source === 'MANUAL'">
                   <el-dropdown-item command="edit">编辑</el-dropdown-item>
                   <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
@@ -111,7 +121,7 @@ const props = defineProps({
   recordedBlocks: { type: Object, default: () => ({}) }
 })
 
-const emit = defineEmits(['toggle', 'skip', 'restore', 'record', 'edit', 'delete'])
+const emit = defineEmits(['toggle', 'skip', 'restore', 'record', 'edit', 'delete', 'defer', 'split', 'shorten'])
 
 const PRIORITY_TEXT = { 1: '核心', 2: '重要', 3: '可选' }
 

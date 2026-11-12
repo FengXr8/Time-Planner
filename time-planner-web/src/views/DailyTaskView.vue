@@ -78,6 +78,9 @@
       @record="openRecord"
       @edit="openEdit"
       @delete="onDelete"
+      @defer="openDefer"
+      @split="openSplit"
+      @shorten="openShorten"
     />
 
     <!-- 新增 / 编辑 -->
@@ -155,6 +158,81 @@
         <el-button type="primary" :loading="recordSaving" @click="submitRecord">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 顺延任务：选目标日期并展示目标日容量影响 -->
+    <el-dialog v-model="deferDialog" title="顺延任务" width="420px">
+      <el-form label-width="72px">
+        <el-form-item label="任务">
+          <span>{{ deferTask?.title }}</span>
+        </el-form-item>
+        <el-form-item label="顺延到">
+          <el-date-picker v-model="deferTarget" type="date" value-format="YYYY-MM-DD"
+                          :disabled-date="isPastDate" placeholder="选择目标日期" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <div v-if="deferImpact" class="impact-preview">
+        <div>目标日：{{ deferTarget }}</div>
+        <div>目标日已有任务：{{ deferImpact.existing }} 分钟</div>
+        <div>本任务时长：{{ deferTask?.estMinutes }} 分钟</div>
+        <div :class="{ over: deferImpact.over }">
+          顺延合计：<b>{{ deferImpact.total }}</b> 分钟
+          <span v-if="deferImpact.cap">（当日容量约 {{ deferImpact.cap }} 分钟）</span>
+        </div>
+        <el-alert v-if="deferImpact.over" type="warning" show-icon :closable="false"
+                  title="顺延将导致目标日超出常规容量，建议拆分或缩短。" style="margin-top: 8px" />
+      </div>
+      <template #footer>
+        <el-button @click="deferDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!deferTarget" :loading="actionLoading" @click="submitDefer">确认顺延</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 拆分任务（仅手工任务） -->
+    <el-dialog v-model="splitDialog" title="拆分任务" width="420px">
+      <el-form label-width="72px">
+        <el-form-item label="任务">
+          <span>{{ splitTask?.title }}（{{ splitTask?.estMinutes }} 分钟）</span>
+        </el-form-item>
+        <el-form-item label="分段时长">
+          <div class="split-rows">
+            <div v-for="(m, i) in splitParts" :key="i" class="split-row">
+              <el-input-number v-model="splitParts[i]" :min="10" :max="splitTask?.estMinutes" :step="10" size="small" />
+              <span class="unit">分钟</span>
+              <el-button v-if="splitParts.length > 2" link type="danger" size="small" @click="splitParts.splice(i, 1)">删除</el-button>
+            </div>
+            <el-button size="small" @click="splitParts.push(30)">+ 添加一段</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="合计">
+          <span :class="{ over: splitSum !== splitTask?.estMinutes }">{{ splitSum }} 分钟</span>
+          <span v-if="splitSum !== splitTask?.estMinutes" class="hint">（与原时长不一致，以分段为准）</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="splitDialog = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading" @click="submitSplit">确认拆分</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 缩短任务时长 -->
+    <el-dialog v-model="shortenDialog" title="缩短任务时长" width="420px">
+      <el-form label-width="72px">
+        <el-form-item label="任务">
+          <span>{{ shortenTask?.title }}</span>
+        </el-form-item>
+        <el-form-item label="当前时长">
+          <span>{{ shortenTask?.estMinutes }} 分钟</span>
+        </el-form-item>
+        <el-form-item label="缩短为">
+          <el-input-number v-model="shortenMinutes" :min="10" :max="(shortenTask?.estMinutes || 30) - 10" :step="10" />
+          <span class="unit">分钟</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="shortenDialog = false">取消</el-button>
+        <el-button type="primary" :loading="actionLoading" @click="submitShorten">确认缩短</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -168,7 +246,10 @@ import {
   createDailyTask,
   updateDailyTask,
   changeDailyTaskStatus,
-  deleteDailyTask
+  deleteDailyTask,
+  deferDailyTask,
+  splitDailyTask,
+  shortenDailyTask
 } from '../api/dailyTask'
 import { createTimeBlock, listTimeBlocks, updateTimeBlock } from '../api/timeBlock'
 import { listCategories } from '../api/category'
@@ -402,6 +483,108 @@ async function submitRecord() {
   }
 }
 
+// ===================== 顺延 / 拆分 / 缩短 =====================
+
+const isPastDate = d => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return d.getTime() < today.getTime()
+}
+
+const actionLoading = ref(false)
+
+// 顺延
+const deferDialog = ref(false)
+const deferTask = ref(null)
+const deferTarget = ref('')
+const deferImpact = computed(() => {
+  if (!deferTask.value || !deferTarget.value) return null
+  const existing = list.value
+    .filter(t => t.taskDate === deferTarget.value && t.status !== 'SKIPPED')
+    .reduce((s, t) => s + (t.estMinutes || 0), 0)
+  const total = existing + (deferTask.value.estMinutes || 0)
+  // 粗略容量估算：按每周投入换算日均，这里用 300 分钟作为常规日容量上限提示
+  const cap = 300
+  return { existing, total, cap, over: total > cap }
+})
+
+const openDefer = task => {
+  deferTask.value = task
+  deferTarget.value = ''
+  deferDialog.value = true
+}
+
+const submitDefer = async () => {
+  if (!deferTarget.value) return
+  actionLoading.value = true
+  try {
+    await deferDailyTask(deferTask.value.id, deferTarget.value)
+    ElMessage.success(`已顺延到 ${deferTarget.value}`)
+    deferDialog.value = false
+    await reload()
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+// 拆分（仅手工任务）
+const splitDialog = ref(false)
+const splitTask = ref(null)
+const splitParts = ref([])
+const splitSum = computed(() => splitParts.value.reduce((s, m) => s + (Number(m) || 0), 0))
+
+const openSplit = task => {
+  splitTask.value = task
+  const half = Math.max(10, Math.round((task.estMinutes || 60) / 2 / 10) * 10)
+  splitParts.value = [half, (task.estMinutes || 60) - half]
+  splitDialog.value = true
+}
+
+const submitSplit = async () => {
+  const parts = splitParts.value.map(m => Number(m)).filter(m => m >= 10)
+  if (parts.length < 2) {
+    ElMessage.warning('至少拆成 2 段，每段不少于 10 分钟')
+    return
+  }
+  actionLoading.value = true
+  try {
+    await splitDailyTask(splitTask.value.id, parts)
+    ElMessage.success(`已拆分为 ${parts.length} 段`)
+    splitDialog.value = false
+    await reload()
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+// 缩短
+const shortenDialog = ref(false)
+const shortenTask = ref(null)
+const shortenMinutes = ref(30)
+
+const openShorten = task => {
+  shortenTask.value = task
+  shortenMinutes.value = Math.max(10, (task.estMinutes || 60) - 30)
+  shortenDialog.value = true
+}
+
+const submitShorten = async () => {
+  const m = Number(shortenMinutes.value)
+  if (m < 10 || m >= (shortenTask.value?.estMinutes || 0)) {
+    ElMessage.warning('缩短后时长至少 10 分钟且小于当前时长')
+    return
+  }
+  actionLoading.value = true
+  try {
+    await shortenDailyTask(shortenTask.value.id, m)
+    ElMessage.success(`已缩短为 ${m} 分钟`)
+    shortenDialog.value = false
+    await reload()
+  } finally {
+    actionLoading.value = false
+  }
+}
+
 onMounted(reload)
 </script>
 
@@ -544,4 +727,18 @@ onMounted(reload)
   margin: 0 8px;
   color: #909399;
 }
+.impact-preview {
+  background: #f5f7fa;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.9;
+}
+.impact-preview .over { color: #f56c6c; }
+.split-rows { display: flex; flex-direction: column; gap: 8px; }
+.split-row { display: flex; align-items: center; gap: 8px; }
+.split-row .unit { color: #909399; }
+.over { color: #f56c6c; }
+.hint { color: #909399; font-size: 12px; margin-left: 8px; }
 </style>

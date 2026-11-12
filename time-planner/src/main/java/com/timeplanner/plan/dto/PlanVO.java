@@ -18,6 +18,7 @@ public class PlanVO {
     private Long categoryId;
     private LocalDate deadline;
     private BigDecimal weeklyHours;
+    private BigDecimal weekendHours;
     private String baseLevel;
     private List<String> subjects;
     private String status;
@@ -34,6 +35,7 @@ public class PlanVO {
         vo.setCategoryId(p.getCategoryId());
         vo.setDeadline(p.getDeadline());
         vo.setWeeklyHours(p.getWeeklyHours());
+        vo.setWeekendHours(p.getWeekendHours());
         vo.setBaseLevel(p.getBaseLevel());
         vo.setSubjects(p.getSubjects());
         vo.setStatus(p.getStatus());
@@ -55,6 +57,8 @@ public class PlanVO {
     public void setDeadline(LocalDate deadline) { this.deadline = deadline; }
     public BigDecimal getWeeklyHours() { return weeklyHours; }
     public void setWeeklyHours(BigDecimal weeklyHours) { this.weeklyHours = weeklyHours; }
+    public BigDecimal getWeekendHours() { return weekendHours; }
+    public void setWeekendHours(BigDecimal weekendHours) { this.weekendHours = weekendHours; }
     public String getBaseLevel() { return baseLevel; }
     public void setBaseLevel(String baseLevel) { this.baseLevel = baseLevel; }
     public List<String> getSubjects() { return subjects; }

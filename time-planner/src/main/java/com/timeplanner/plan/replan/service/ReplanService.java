@@ -337,7 +337,7 @@ public class ReplanService {
             String hash = snapshotHash(List.of(), List.of(), Set.of());
             return new ReplanPreviewVO(plan.getCurrentVersion(), hash, stats, 0,
                     List.of(), List.of(), List.of(), emptyDiff, List.of(),
-                    "无可重排任务，所有任务已完成、当天进行中或已跳过");
+                    false, null, "无可重排任务，所有任务已完成、当天进行中或已跳过");
         }
 
         Function<LocalDate, Integer> capFn = date -> resolveCap(plan, date);
@@ -355,14 +355,43 @@ public class ReplanService {
                         priorityOf(c.task()), estOf(c.task())))
                 .toList();
 
+        // 原下发日期映射：用于标注每条 placement 的变更原因（KEPT/MOVED/REJOINED）
+        // 注意：dispensedDate 可能为 null（延期未下发任务），Collectors.toMap 不允许 null 值，故用 HashMap
+        Map<Long, LocalDate> originalDate = new HashMap<>();
+        for (var c : loaded.candidates()) {
+            originalDate.put(c.task().getId(), c.task().getDispensedDate());
+        }
+
         List<PlacementVO> placements = outcome.placements().stream()
-                .map(p -> new PlacementVO(p.task().getId(), p.task().getTitle(), p.task().getSubject(),
-                        p.task().getEstMinutes(), priorityOf(p.task()), p.date(), PlanTask.STATUS_DISPENSED))
+                .map(p -> {
+                    Long tid = p.task().getId();
+                    LocalDate origDate = originalDate.get(tid);
+                    String reason;
+                    if (origDate == null) {
+                        reason = "REJOINED";
+                    } else if (origDate.equals(p.date())) {
+                        reason = "KEPT";
+                    } else {
+                        reason = "MOVED";
+                    }
+                    return new PlacementVO(tid, p.task().getTitle(), p.task().getSubject(),
+                            p.task().getEstMinutes(), priorityOf(p.task()), p.date(),
+                            PlanTask.STATUS_DISPENSED, reason, origDate);
+                })
                 .toList();
 
         List<DelayedTaskVO> delayed = outcome.delayed().stream()
                 .map(t -> new DelayedTaskVO(t.getTitle(), t.getSubject(), t.getEstMinutes(), t.getPriority()))
                 .toList();
+
+        // 目标风险：核心任务(P1)被延期时提示可能影响目标达成
+        long p1Delayed = outcome.delayed().stream()
+                .filter(t -> t.getPriority() != null && t.getPriority() == PlanTask.PRIORITY_CORE)
+                .count();
+        boolean goalAtRisk = p1Delayed > 0;
+        String goalRiskText = goalAtRisk
+                ? String.format("本次重排有 %d 个核心任务延期，可能影响目标按期达成，建议延长截止日期或增加可投入时间。", p1Delayed)
+                : null;
 
         Set<Long> cutIds = outcome.cut().stream().map(PlanTask::getId).collect(Collectors.toSet());
         String hash = snapshotHash(loaded.candidates(), outcome.placements(), cutIds);
@@ -373,7 +402,7 @@ public class ReplanService {
         String warning = buildWarning(outcome);
 
         return new ReplanPreviewVO(plan.getCurrentVersion(), hash, stats, loaded.candidates().size(),
-                placements, cuttable, delayed, diff, overCapacityDays, warning);
+                placements, cuttable, delayed, diff, overCapacityDays, goalAtRisk, goalRiskText, warning);
     }
 
     // ===================== 版本时间线 =====================

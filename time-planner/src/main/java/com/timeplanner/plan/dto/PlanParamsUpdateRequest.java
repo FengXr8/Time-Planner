@@ -23,8 +23,14 @@ public class PlanParamsUpdateRequest {
     @DecimalMax(value = "70", message = "每周投入不超过 70 小时")
     private BigDecimal weeklyHours;
 
+    @DecimalMin(value = "0", message = "周末投入不能为负")
+    @DecimalMax(value = "70", message = "周末投入不超过 70 小时")
+    private BigDecimal weekendHours;
+
     public LocalDate getDeadline() { return deadline; }
     public void setDeadline(LocalDate deadline) { this.deadline = deadline; }
     public BigDecimal getWeeklyHours() { return weeklyHours; }
     public void setWeeklyHours(BigDecimal weeklyHours) { this.weeklyHours = weeklyHours; }
+    public BigDecimal getWeekendHours() { return weekendHours; }
+    public void setWeekendHours(BigDecimal weekendHours) { this.weekendHours = weekendHours; }
 }

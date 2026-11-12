@@ -90,4 +90,48 @@ public class DailyTaskController {
         dailyTaskService.delete(userId, id);
         return Result.ok();
     }
+
+    /** 顺延任务到指定日期（MANUAL/PLAN 均可；PLAN 同步 plan_task.dispensedDate） */
+    @PostMapping("/{id}/defer")
+    @RequirePermission("task:edit")
+    public Result<DailyTaskVO> defer(@RequestAttribute("currentUserId") Long userId,
+                                     @PathVariable Long id,
+                                     @Valid @RequestBody DeferRequest req) {
+        return Result.ok(dailyTaskService.defer(userId, id, req.targetDate()));
+    }
+
+    /** 拆分任务（仅 MANUAL；PLAN 返回 1008） */
+    @PostMapping("/{id}/split")
+    @RequirePermission("task:edit")
+    public Result<List<DailyTaskVO>> split(@RequestAttribute("currentUserId") Long userId,
+                                           @PathVariable Long id,
+                                           @Valid @RequestBody SplitRequest req) {
+        return Result.ok(dailyTaskService.split(userId, id, req.splitMinutes()));
+    }
+
+    /** 缩短任务预估时长（MANUAL/PLAN 均可；PLAN 同步 plan_task.estMinutes） */
+    @PutMapping("/{id}/shorten")
+    @RequirePermission("task:edit")
+    public Result<DailyTaskVO> shorten(@RequestAttribute("currentUserId") Long userId,
+                                       @PathVariable Long id,
+                                       @Valid @RequestBody ShortenRequest req) {
+        return Result.ok(dailyTaskService.shorten(userId, id, req.newMinutes()));
+    }
+
+    public record DeferRequest(
+            @org.springframework.format.annotation.DateTimeFormat(pattern = "yyyy-MM-dd")
+            @jakarta.validation.constraints.NotNull(message = "目标日期不能为空") LocalDate targetDate) {
+    }
+
+    public record SplitRequest(
+            @jakarta.validation.constraints.NotEmpty(message = "分段时长不能为空")
+            @jakarta.validation.constraints.Size(min = 2, message = "至少拆成 2 段")
+            List<@jakarta.validation.constraints.Min(10) Integer> splitMinutes) {
+    }
+
+    public record ShortenRequest(
+            @jakarta.validation.constraints.NotNull(message = "新时长不能为空")
+            @jakarta.validation.constraints.Min(value = 10, message = "时长至少 10 分钟")
+            Integer newMinutes) {
+    }
 }

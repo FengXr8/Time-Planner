@@ -56,36 +56,48 @@ class PlanGenerateServiceTest {
     }
 
     @Test
-    @DisplayName("RULE 直连：生成 → L2 校验 → 落树 → DRAFT 且 generator=RULE")
+    @DisplayName("RULE 直连：生成 → L2 校验 → 落树 → 条件推进 DRAFT 且 generator=RULE")
     void ruleDirectToDraft() {
         RulePlanGenerator rule = new RulePlanGenerator();
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
+        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(1);
 
         service(rule, rule).generateAsync(100L);
 
         verify(treeService).replaceTree(eq(100L), eq(1), any());
-        ArgumentCaptor<StudyPlan> captor = ArgumentCaptor.forClass(StudyPlan.class);
-        verify(studyPlanMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_DRAFT);
-        assertThat(captor.getValue().getGenerator()).isEqualTo("RULE");
+        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
+        verify(treeService, never()).deleteTree(anyLong());
         verify(logService, never()).recordFallback(any(), any(), any(), anyInt(), any());
     }
 
     @Test
-    @DisplayName("L3 降级：LLM 链路异常 → RULE 兜底，DRAFT + generator=RULE + RULE_FALLBACK 留痕")
+    @DisplayName("L3 降级：LLM 链路异常 → RULE 兜底，条件推进 DRAFT + generator=RULE + RULE_FALLBACK 留痕")
     void llmFailureFallbackToRule() {
         PlanGenerator llm = mock(PlanGenerator.class);
         when(llm.generate(any())).thenThrow(new RuntimeException("模拟 LLM 调用失败"));
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
+        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(1);
 
         service(llm, new RulePlanGenerator()).generateAsync(100L);
 
         verify(treeService).replaceTree(eq(100L), eq(1), any());
-        ArgumentCaptor<StudyPlan> captor = ArgumentCaptor.forClass(StudyPlan.class);
-        verify(studyPlanMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_DRAFT);
-        assertThat(captor.getValue().getGenerator()).isEqualTo("RULE");
+        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
+        verify(treeService, never()).deleteTree(anyLong());
         verify(logService).recordFallback(eq(1L), eq(100L), eq("EXAM"), eq(2), contains("模拟 LLM 调用失败"));
+    }
+
+    @Test
+    @DisplayName("删除竞争：条件推进返回 0 行 → 回滚已插入的树，不抛异常")
+    void deleteRaceRollbackTree() {
+        RulePlanGenerator rule = new RulePlanGenerator();
+        when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
+        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(0);
+
+        service(rule, rule).generateAsync(100L);
+
+        verify(treeService).replaceTree(eq(100L), eq(1), any());
+        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
+        verify(treeService).deleteTree(100L);
     }
 
     @Test
@@ -131,6 +143,6 @@ class PlanGenerateServiceTest {
         service(rule, rule).generateAsync(100L);
 
         verify(treeService, never()).replaceTree(any(), any(), any());
-        verify(studyPlanMapper, never()).updateById(any(StudyPlan.class));
+        verify(studyPlanMapper, never()).markDraftIfGenerating(anyLong(), anyString());
     }
 }
