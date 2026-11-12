@@ -1,5 +1,7 @@
 package com.timeplanner.plan.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.timeplanner.plan.entity.LlmCallLog;
 import com.timeplanner.plan.mapper.LlmCallLogMapper;
 import org.springframework.stereotype.Service;
@@ -52,6 +54,33 @@ public class LlmCallLogService {
         log.setFinalSource(LlmCallLog.SOURCE_RULE_FALLBACK);
         log.setErrorMsg(errorMsg == null ? null : truncate(errorMsg, 500));
         logMapper.insert(log);
+    }
+
+    // ---------- 管理员查询方法（模块 G） ----------
+
+    /**
+     * 分页查询调用日志
+     * @param page 页码（从 1 开始）
+     * @param size 每页条数
+     * @param scene 场景筛选（可空）
+     * @param planId 计划 ID 筛选（可空）
+     * @param parseSuccess 解析是否成功（可空）
+     * @param finalSource 最终来源（可空）
+     */
+    public Page<LlmCallLog> page(long page, long size, String scene, Long planId,
+                                 Integer parseSuccess, String finalSource) {
+        QueryWrapper<LlmCallLog> qw = new QueryWrapper<>();
+        if (scene != null && !scene.isBlank()) qw.eq("scene", scene);
+        if (planId != null) qw.eq("plan_id", planId);
+        if (parseSuccess != null) qw.eq("parse_success", parseSuccess);
+        if (finalSource != null && !finalSource.isBlank()) qw.eq("final_source", finalSource);
+        qw.orderByDesc("id");
+        return logMapper.selectPage(new Page<>(page, size), qw);
+    }
+
+    /** 按 ID 获取日志详情 */
+    public LlmCallLog getById(Long id) {
+        return logMapper.selectById(id);
     }
 
     private String truncate(String s) {

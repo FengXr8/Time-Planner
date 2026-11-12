@@ -58,6 +58,18 @@ const routes = [
         name: 'admin-users',
         component: () => import('../views/AdminUsersView.vue'),
         meta: { title: '账号管理', icon: 'User', permission: 'user:list' }
+      },
+      {
+        path: 'admin/prompt-templates',
+        name: 'admin-prompt-templates',
+        component: () => import('../views/PromptTemplateView.vue'),
+        meta: { title: '提示词模板', icon: 'Document', permission: 'llm:config' }
+      },
+      {
+        path: 'admin/llm-logs',
+        name: 'admin-llm-logs',
+        component: () => import('../views/LlmLogView.vue'),
+        meta: { title: 'LLM 日志', icon: 'Tickets', permission: 'llm:config' }
       }
     ]
   },

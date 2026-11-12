@@ -30,10 +30,24 @@
           <el-icon><DataLine /></el-icon>
           <span>统计分析</span>
         </el-menu-item>
-        <el-menu-item v-if="store.hasPermission('user:list')" index="/admin/users">
-          <el-icon><User /></el-icon>
-          <span>账号管理</span>
-        </el-menu-item>
+        <el-sub-menu v-if="store.hasPermission('user:list') || store.hasPermission('llm:config')" index="admin">
+          <template #title>
+            <el-icon><Setting /></el-icon>
+            <span>系统管理</span>
+          </template>
+          <el-menu-item v-if="store.hasPermission('user:list')" index="/admin/users">
+            <el-icon><User /></el-icon>
+            <span>账号管理</span>
+          </el-menu-item>
+          <el-menu-item v-if="store.hasPermission('llm:config')" index="/admin/prompt-templates">
+            <el-icon><Document /></el-icon>
+            <span>提示词模板</span>
+          </el-menu-item>
+          <el-menu-item v-if="store.hasPermission('llm:config')" index="/admin/llm-logs">
+            <el-icon><Tickets /></el-icon>
+            <span>LLM 日志</span>
+          </el-menu-item>
+        </el-sub-menu>
       </el-menu>
     </el-aside>
 
@@ -80,7 +94,9 @@ const TITLE_MAP = {
   '/study-plan': '学习计划',
   '/plan-chat': '学习计划 / 智能创建',
   '/stats': '统计分析',
-  '/admin/users': '账号管理'
+  '/admin/users': '账号管理',
+  '/admin/prompt-templates': '提示词模板',
+  '/admin/llm-logs': 'LLM 调用日志'
 }
 
 // 对话层没有独立菜单项，激活态回落到「学习计划」，避免侧栏高亮丢失
