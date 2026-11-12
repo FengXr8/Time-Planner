@@ -1,11 +1,15 @@
 package com.timeplanner.plan.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.timeplanner.plan.dto.PlanScheduleVO;
 import com.timeplanner.plan.entity.PlanTask;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 public interface PlanTaskMapper extends BaseMapper<PlanTask> {
 
@@ -37,4 +41,23 @@ public interface PlanTaskMapper extends BaseMapper<PlanTask> {
              WHERE plan_id = #{planId} AND version = #{version} AND status = 'DELAYED'
             """)
     int resetDelayedToPending(@Param("planId") Long planId, @Param("version") Integer version);
+
+    /**
+     * 执行情况排期明细：当前版本全量任务（含延期/待排）。
+     * 手写 SQL 不走 @TableLogic，按 status 排除 ARCHIVED 历史版本行（表无 deleted 列）。
+     */
+    @Select("""
+            SELECT p.id AS planTaskId, p.title, p.subject,
+                   p.est_minutes AS estMinutes, p.priority, p.status,
+                   p.dispensed_date AS dispensedDate,
+                   p.priority * 100 + COALESCE(ph.seq, 0) * 10 AS sortOrder
+            FROM plan_task p
+            LEFT JOIN plan_phase ph ON ph.id = p.phase_id
+            WHERE p.plan_id = #{planId}
+              AND p.version = #{version}
+              AND p.status != 'ARCHIVED'
+            ORDER BY p.dispensed_date, sortOrder
+            """)
+    List<PlanScheduleVO.TaskItem> selectScheduleTasks(@Param("planId") Long planId,
+                                                      @Param("version") Integer version);
 }

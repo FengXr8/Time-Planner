@@ -12,7 +12,9 @@ import com.timeplanner.plan.dispatch.DispatchService;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
+import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.entity.StudyPlan;
+import com.timeplanner.plan.mapper.PlanTaskMapper;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import com.timeplanner.plan.replan.dto.ReplanPreviewVO;
 import com.timeplanner.plan.replan.dto.ReplanConfirmRequest;
@@ -28,7 +30,11 @@ import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 学习计划服务（模块 D 边界：到 DRAFT 为止；confirm/下发/重排归模块 E）
@@ -40,6 +46,7 @@ public class StudyPlanService {
     private static final Logger log = LoggerFactory.getLogger(StudyPlanService.class);
 
     private final StudyPlanMapper studyPlanMapper;
+    private final PlanTaskMapper planTaskMapper;
     private final CategoryMapper categoryMapper;
     private final PlanGenerateService generateService;
     private final PlanTreeService treeService;
@@ -47,11 +54,13 @@ public class StudyPlanService {
     private final ReplanService replanService;
     private final boolean llmEnabled;
 
-    public StudyPlanService(StudyPlanMapper studyPlanMapper, CategoryMapper categoryMapper,
+    public StudyPlanService(StudyPlanMapper studyPlanMapper, PlanTaskMapper planTaskMapper,
+                            CategoryMapper categoryMapper,
                             PlanGenerateService generateService, PlanTreeService treeService,
                             DispatchService dispatchService, ReplanService replanService,
                             @Value("${timeplanner.plan.generator:rule}") String generator) {
         this.studyPlanMapper = studyPlanMapper;
+        this.planTaskMapper = planTaskMapper;
         this.categoryMapper = categoryMapper;
         this.generateService = generateService;
         this.treeService = treeService;
@@ -334,6 +343,43 @@ public class StudyPlanService {
     /** 进度统计（模块 F 前置） */
     public PlanProgressVO progress(Long userId, Long id) {
         return dispatchService.progress(getOwned(userId, id));
+    }
+
+    /**
+     * 执行情况排期明细（只读）：一次查询当前版本全量任务后内存分流。
+     * DISPENSED/DONE 按 dispensedDate 升序分组；DELAYED/PENDING 单列。
+     */
+    public PlanScheduleVO schedule(Long userId, Long planId) {
+        StudyPlan plan = getOwned(userId, planId);
+        List<PlanScheduleVO.TaskItem> tasks =
+                planTaskMapper.selectScheduleTasks(planId, plan.getCurrentVersion());
+
+        PlanScheduleVO vo = new PlanScheduleVO();
+        vo.setPlanId(planId);
+        vo.setPlanStatus(plan.getStatus());
+        vo.setDays(new ArrayList<>());
+        vo.setDelayed(tasks.stream().filter(t -> PlanTask.STATUS_DELAYED.equals(t.getStatus())).toList());
+        vo.setPending(tasks.stream().filter(t -> PlanTask.STATUS_PENDING.equals(t.getStatus())).toList());
+
+        Map<LocalDate, List<PlanScheduleVO.TaskItem>> byDate = new TreeMap<>();
+        tasks.stream()
+                .filter(t -> t.getDispensedDate() != null)
+                .filter(t -> PlanTask.STATUS_DISPENSED.equals(t.getStatus())
+                        || PlanTask.STATUS_DONE.equals(t.getStatus()))
+                .forEach(t -> byDate.computeIfAbsent(t.getDispensedDate(), k -> new ArrayList<>()).add(t));
+        byDate.forEach((date, list) -> {
+            PlanScheduleVO.DayGroup group = new PlanScheduleVO.DayGroup();
+            group.setDate(date);
+            group.setTotalMinutes(list.stream()
+                    .mapToInt(t -> t.getEstMinutes() == null ? 0 : t.getEstMinutes()).sum());
+            group.setTasks(list);
+            vo.getDays().add(group);
+        });
+        if (!vo.getDays().isEmpty()) {
+            vo.setFirstDate(vo.getDays().get(0).getDate());
+            vo.setLastDate(vo.getDays().get(vo.getDays().size() - 1).getDate());
+        }
+        return vo;
     }
 
     /** 下发预览（只算不写） */

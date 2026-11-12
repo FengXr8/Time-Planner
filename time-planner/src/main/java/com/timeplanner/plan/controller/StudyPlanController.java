@@ -5,6 +5,7 @@ import com.timeplanner.common.Result;
 import com.timeplanner.plan.dto.PlanCreateRequest;
 import com.timeplanner.plan.dto.PlanDetailVO;
 import com.timeplanner.plan.dto.PlanParamsUpdateRequest;
+import com.timeplanner.plan.dto.PlanScheduleVO;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
@@ -82,6 +83,14 @@ public class StudyPlanController {
     public Result<PlanProgressVO> progress(@RequestAttribute("currentUserId") Long userId,
                                            @PathVariable Long id) {
         return Result.ok(studyPlanService.progress(userId, id));
+    }
+
+    /** 执行情况排期明细：当前版本逐日分组 + 延期/待排单列（只读） */
+    @GetMapping("/{id}/schedule")
+    @RequirePermission("plan:view")
+    public Result<PlanScheduleVO> schedule(@RequestAttribute("currentUserId") Long userId,
+                                           @PathVariable Long id) {
+        return Result.ok(studyPlanService.schedule(userId, id));
     }
 
     /** 下发预览：只算不写，返回按周分组的日负荷与延期预判；startFrom 可选 TODAY/TOMORROW */

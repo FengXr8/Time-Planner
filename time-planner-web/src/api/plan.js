@@ -55,3 +55,6 @@ export const deletePlan = id => request.delete(`/plans/${id}`)
 
 /** 复制草稿计划：仅 DRAFT 可复制，标题追加" 副本"，走 GENERATING + 异步生成 */
 export const copyPlan = id => request.post(`/plans/${id}/copy`)
+
+/** 执行情况排期明细：逐日分组任务 + 延期/待排 */
+export const getPlanSchedule = id => request.get(`/plans/${id}/schedule`)

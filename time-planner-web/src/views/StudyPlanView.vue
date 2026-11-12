@@ -97,6 +97,7 @@
     <el-drawer v-model="progressDrawer" title="执行情况" size="420px">
       <PlanProgressCard v-if="progressPlan" :plan="progressPlan"
                         @updated="onProgressUpdated" @replan="openReplan(progressPlan)" />
+      <PlanScheduleTimeline v-if="progressPlan" :plan="progressPlan" />
     </el-drawer>
 
     <!-- 滚动重排抽屉：预览 / 版本历史 -->
@@ -114,6 +115,7 @@ import GeneratingPanel from './plan/GeneratingPanel.vue'
 import PlanPreviewStep from './plan/PlanPreviewStep.vue'
 import DispatchResult from './plan/DispatchResult.vue'
 import PlanProgressCard from './plan/PlanProgressCard.vue'
+import PlanScheduleTimeline from './plan/PlanScheduleTimeline.vue'
 import ReplanDrawer from './plan/ReplanDrawer.vue'
 
 const mode = ref('list')   // list | create | generating | preview | dispatch
