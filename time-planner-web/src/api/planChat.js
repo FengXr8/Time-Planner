@@ -4,11 +4,10 @@ import * as mock from './planChat.mock'
 /**
  * 模块 D 对话层 · 6 个端点封装（《B1 实现方案》§5）
  *
- * MOCK 开关：后端对话壳（plan/chat/*）尚未落地时默认走本地模拟，
- * 保证页面现在就能跑通 10 阶段收集流；后端就绪后 `VITE_PLAN_CHAT_MOCK=false` 即切真实接口，
- * 组件与 composable 零改动（模拟层返回的快照结构与真实响应完全一致）。
+ * MOCK 开关：默认走真实后端；仅当显式设置 VITE_PLAN_CHAT_MOCK=true 时才启用本地模拟
+ * （本地模拟仅用于离线演示，避免干净克隆因缺少 .env.local 而静默跳过真实链路）。
  */
-const MOCK = String(import.meta.env.VITE_PLAN_CHAT_MOCK ?? 'true') !== 'false'
+const MOCK = String(import.meta.env.VITE_PLAN_CHAT_MOCK ?? 'false') === 'true'
 
 /** 供页面/调试判断当前是否走本地模拟（角标已移除，仅保留判断入口） */
 export const isMockChat = MOCK

@@ -32,11 +32,19 @@ public interface StudyPlanMapper extends BaseMapper<StudyPlan> {
     int deleteIfNotDispatched(@Param("id") Long id);
 
     /**
-     * 生成链路终态推进：仅当状态仍为 GENERATING 且未删除时才置 DRAFT。
-     * 与 deleteIfNotDispatched 配合：若删除先一步置了 deleted=1，此处返回 0 行，
-     * 调用方据此回滚已插入的阶段/任务树，避免删除竞争产生孤儿数据。
+     * 生成链路终态推进：仅当状态仍为 GENERATING、未删除且 generation_attempt 未被新一轮重试
+     * 递增时才置 DRAFT。attempt 作为栅栏，保证旧任务晚到不会覆盖新任务结果。
      */
     @Update("UPDATE study_plan SET status = 'DRAFT', generator = #{generator}, updated_at = NOW() " +
+            "WHERE id = #{id} AND status = 'GENERATING' AND deleted = 0 AND generation_attempt = #{attempt}")
+    int markDraftIfGeneratingAndAttempt(@Param("id") Long id,
+                                        @Param("generator") String generator,
+                                        @Param("attempt") Integer attempt);
+
+    /**
+     * 失败终态推进：同样带状态条件，避免超时任务/旧任务把已完成的 DRAFT 覆写为 FAILED。
+     */
+    @Update("UPDATE study_plan SET status = 'FAILED', updated_at = NOW() " +
             "WHERE id = #{id} AND status = 'GENERATING' AND deleted = 0")
-    int markDraftIfGenerating(@Param("id") Long id, @Param("generator") String generator);
+    int markFailedIfGenerating(@Param("id") Long id);
 }

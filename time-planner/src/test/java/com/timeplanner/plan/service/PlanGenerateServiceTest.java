@@ -7,15 +7,14 @@ import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -35,6 +34,9 @@ class PlanGenerateServiceTest {
     @Mock
     private LlmCallLogService logService;
 
+    @Mock
+    private PlatformTransactionManager transactionManager;
+
     private StudyPlan generatingPlan() {
         StudyPlan p = new StudyPlan();
         p.setId(100L);
@@ -52,20 +54,20 @@ class PlanGenerateServiceTest {
 
     private PlanGenerateService service(PlanGenerator primary, RulePlanGenerator rule) {
         return new PlanGenerateService(studyPlanMapper, primary, rule,
-                new PlanRuleValidator(), treeService, logService, 2);
+                new PlanRuleValidator(), treeService, logService, transactionManager, 2);
     }
 
     @Test
-    @DisplayName("RULE 直连：生成 → L2 校验 → 落树 → 条件推进 DRAFT 且 generator=RULE")
+    @DisplayName("RULE 直连：生成 → L2 校验 → 条件抢占 DRAFT → 落树（同事务）")
     void ruleDirectToDraft() {
         RulePlanGenerator rule = new RulePlanGenerator();
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
-        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(1);
+        when(studyPlanMapper.markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0))).thenReturn(1);
 
         service(rule, rule).generateAsync(100L);
 
+        verify(studyPlanMapper).markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0));
         verify(treeService).replaceTree(eq(100L), eq(1), any());
-        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
         verify(treeService, never()).deleteTree(anyLong());
         verify(logService, never()).recordFallback(any(), any(), any(), anyInt(), any());
     }
@@ -76,45 +78,59 @@ class PlanGenerateServiceTest {
         PlanGenerator llm = mock(PlanGenerator.class);
         when(llm.generate(any())).thenThrow(new RuntimeException("模拟 LLM 调用失败"));
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
-        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(1);
+        when(studyPlanMapper.markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0))).thenReturn(1);
 
         service(llm, new RulePlanGenerator()).generateAsync(100L);
 
+        verify(studyPlanMapper).markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0));
         verify(treeService).replaceTree(eq(100L), eq(1), any());
-        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
         verify(treeService, never()).deleteTree(anyLong());
         verify(logService).recordFallback(eq(1L), eq(100L), eq("EXAM"), eq(2), contains("模拟 LLM 调用失败"));
     }
 
     @Test
-    @DisplayName("删除竞争：条件推进返回 0 行 → 回滚已插入的树，不抛异常")
-    void deleteRaceRollbackTree() {
+    @DisplayName("状态已变更（删除/超时）：守卫 0 行 → 不落树，不产生孤儿数据")
+    void stateChangedDiscardsWithoutTreeWrite() {
         RulePlanGenerator rule = new RulePlanGenerator();
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
-        when(studyPlanMapper.markDraftIfGenerating(eq(100L), eq("RULE"))).thenReturn(0);
+        when(studyPlanMapper.markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0))).thenReturn(0);
 
         service(rule, rule).generateAsync(100L);
 
-        verify(treeService).replaceTree(eq(100L), eq(1), any());
-        verify(studyPlanMapper).markDraftIfGenerating(eq(100L), eq("RULE"));
-        verify(treeService).deleteTree(100L);
+        verify(studyPlanMapper).markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(0));
+        verify(treeService, never()).replaceTree(any(), any(), any());
+        verify(treeService, never()).deleteTree(anyLong());
     }
 
     @Test
-    @DisplayName("全失败：RULE 自身也异常 → FAILED，不落树")
+    @DisplayName("旧任务晚到：attempt 已被重试递增 → 结果作废，不落树")
+    void staleAttemptDiscardsWithoutTreeWrite() {
+        RulePlanGenerator rule = new RulePlanGenerator();
+        StudyPlan plan = generatingPlan();
+        plan.setGenerationAttempt(2);
+        when(studyPlanMapper.selectById(100L)).thenReturn(plan);
+        when(studyPlanMapper.markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(2))).thenReturn(0);
+
+        service(rule, rule).generateAsync(100L);
+
+        verify(studyPlanMapper).markDraftIfGeneratingAndAttempt(eq(100L), eq("RULE"), eq(2));
+        verify(treeService, never()).replaceTree(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("全失败：RULE 自身也异常 → 条件置 FAILED，不落树")
     void allFailedToFailed() {
         PlanGenerator llm = mock(PlanGenerator.class);
         when(llm.generate(any())).thenThrow(new RuntimeException("LLM 失败"));
         RulePlanGenerator brokenRule = mock(RulePlanGenerator.class);
         when(brokenRule.generate(any())).thenThrow(new RuntimeException("RULE 也失败"));
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
+        when(studyPlanMapper.markFailedIfGenerating(100L)).thenReturn(1);
 
         service(llm, brokenRule).generateAsync(100L);
 
         verify(treeService, never()).replaceTree(any(), any(), any());
-        ArgumentCaptor<StudyPlan> captor = ArgumentCaptor.forClass(StudyPlan.class);
-        verify(studyPlanMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_FAILED);
+        verify(studyPlanMapper).markFailedIfGenerating(100L);
     }
 
     @Test
@@ -123,13 +139,12 @@ class PlanGenerateServiceTest {
         RulePlanGenerator brokenRule = mock(RulePlanGenerator.class);
         when(brokenRule.generate(any())).thenThrow(new RuntimeException("RULE 崩溃"));
         when(studyPlanMapper.selectById(100L)).thenReturn(generatingPlan());
+        when(studyPlanMapper.markFailedIfGenerating(100L)).thenReturn(1);
 
         service(brokenRule, brokenRule).generateAsync(100L);
 
         verify(treeService, never()).replaceTree(any(), any(), any());
-        ArgumentCaptor<StudyPlan> captor = ArgumentCaptor.forClass(StudyPlan.class);
-        verify(studyPlanMapper).updateById(captor.capture());
-        assertThat(captor.getValue().getStatus()).isEqualTo(StudyPlan.STATUS_FAILED);
+        verify(studyPlanMapper).markFailedIfGenerating(100L);
     }
 
     @Test
@@ -143,6 +158,6 @@ class PlanGenerateServiceTest {
         service(rule, rule).generateAsync(100L);
 
         verify(treeService, never()).replaceTree(any(), any(), any());
-        verify(studyPlanMapper, never()).markDraftIfGenerating(anyLong(), anyString());
+        verify(studyPlanMapper, never()).markDraftIfGeneratingAndAttempt(anyLong(), anyString(), anyInt());
     }
 }

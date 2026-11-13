@@ -48,6 +48,7 @@ public interface PlanTaskMapper extends BaseMapper<PlanTask> {
      */
     @Select("""
             SELECT p.id AS planTaskId, p.title, p.subject,
+                   p.completion_criteria AS completionCriteria,
                    p.est_minutes AS estMinutes, p.priority, p.status,
                    p.dispensed_date AS dispensedDate,
                    p.priority * 100 + COALESCE(ph.seq, 0) * 10 AS sortOrder

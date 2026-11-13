@@ -61,9 +61,10 @@ export function mergeSnapshot(prev, data = {}) {
     degraded: pick('degraded'),
     planId: pick('planId'),
     planStatus: pick('planStatus'),
-    // 日期确认卡一旦被接受，服务端就不再下发，故缺省必须清空而不是保留
+    // 日期确认卡一旦被接受，服务端就不再下发，故缺省必须清空而不是保留；
+    // messages 同理：服务端明确返回空数组时视为清空，只有字段缺省才沿用旧值
     pendingConfirm: data.pendingConfirm || null,
-    messages: Array.isArray(data.messages) && data.messages.length ? data.messages : base.messages
+    messages: Array.isArray(data.messages) ? data.messages : base.messages
   }
 }
 

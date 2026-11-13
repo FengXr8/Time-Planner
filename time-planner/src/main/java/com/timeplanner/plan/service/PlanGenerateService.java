@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 异步计划生成编排（对应设计文档 §4.5 + §6 三层防线）
@@ -30,10 +32,12 @@ public class PlanGenerateService {
     private final PlanTreeService treeService;
     private final LlmCallLogService logService;
     private final int parseRetry;
+    private final TransactionTemplate transactionTemplate;
 
     public PlanGenerateService(StudyPlanMapper studyPlanMapper, PlanGenerator planGenerator,
                                RulePlanGenerator rulePlanGenerator, PlanRuleValidator validator,
                                PlanTreeService treeService, LlmCallLogService logService,
+                               PlatformTransactionManager transactionManager,
                                @Value("${timeplanner.plan.parse-retry:2}") int parseRetry) {
         this.studyPlanMapper = studyPlanMapper;
         this.planGenerator = planGenerator;
@@ -42,6 +46,7 @@ public class PlanGenerateService {
         this.treeService = treeService;
         this.logService = logService;
         this.parseRetry = parseRetry;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Async("planExecutor")
@@ -70,15 +75,24 @@ public class PlanGenerateService {
             }
 
             PlanRuleValidator.ValidationResult vr = validator.validate(suggestion, ctx);
-            treeService.replaceTree(planId, plan.getCurrentVersion(), vr.suggestion());
 
-            // 条件状态推进：仅当仍为 GENERATING 且未删除时才置 DRAFT。
-            // 与 deleteIfNotDispatched 配合实现删除竞争安全：若删除先一步置 deleted=1，
-            // 此处返回 0 行，需回滚刚插入的阶段/任务树，避免孤儿数据。
-            int affected = studyPlanMapper.markDraftIfGenerating(planId, generatorTag);
-            if (affected == 0) {
-                log.warn("[PlanGenerate] planId={} 生成完成但状态已变更（可能被删除），回滚已插入的树", planId);
-                treeService.deleteTree(planId);
+            // attempt 快照作为栅栏：生成期间若发生重试/接管（attempt+1），本次结果直接作废。
+            int attempt = plan.getGenerationAttempt() == null ? 0 : plan.getGenerationAttempt();
+
+            // 状态守卫与落树放在同一事务：先以 status+attempt 条件抢占终态，再写树，
+            // 保证"树可见"与"DRAFT 可见"同时提交；守卫失败则一行都不写，避免污染新一轮结果。
+            final String tag = generatorTag;
+            Boolean applied = transactionTemplate.execute(status -> {
+                int affected = studyPlanMapper.markDraftIfGeneratingAndAttempt(planId, tag, attempt);
+                if (affected == 0) {
+                    return false;
+                }
+                treeService.replaceTree(planId, plan.getCurrentVersion(), vr.suggestion());
+                return true;
+            });
+            if (!Boolean.TRUE.equals(applied)) {
+                log.warn("[PlanGenerate] planId={} attempt={} 结果已过期或状态已变更，丢弃本次生成结果",
+                        planId, attempt);
                 return;
             }
             log.info("[PlanGenerate] planId={} 生成完成 generator={} 修正{}项 警告{}项",
@@ -89,11 +103,12 @@ public class PlanGenerateService {
         }
     }
 
-    /** 失败终态落库（拒绝策略触发时由调用方同步调用同一方法） */
-    public void markFailed(Long planId) {
-        StudyPlan upd = new StudyPlan();
-        upd.setId(planId);
-        upd.setStatus(StudyPlan.STATUS_FAILED);
-        studyPlanMapper.updateById(upd);
+    /** 失败终态落库（拒绝策略触发时由调用方同步调用同一方法），仅对仍在生成中的计划生效 */
+    public boolean markFailed(Long planId) {
+        int affected = studyPlanMapper.markFailedIfGenerating(planId);
+        if (affected == 0) {
+            log.info("[PlanGenerate] planId={} 已不在 GENERATING，跳过 FAILED 写入", planId);
+        }
+        return affected > 0;
     }
 }

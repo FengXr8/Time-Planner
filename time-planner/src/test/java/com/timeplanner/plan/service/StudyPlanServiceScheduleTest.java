@@ -2,7 +2,9 @@ package com.timeplanner.plan.service;
 
 import com.timeplanner.common.BizException;
 import com.timeplanner.mapper.CategoryMapper;
+import com.timeplanner.plan.dto.PlanCreateRequest;
 import com.timeplanner.plan.dto.PlanScheduleVO;
+import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dispatch.DispatchService;
 import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.entity.StudyPlan;
@@ -15,14 +17,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -147,6 +154,116 @@ class StudyPlanServiceScheduleTest {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("计划不存在或无权限");
         verify(planTaskMapper, never()).selectScheduleTasks(anyLong(), anyInt());
+    }
+
+    @Test
+    @DisplayName("事务内创建：异步生成延迟到事务提交后触发，避免异步线程读不到未提交行")
+    void generateTriggeredOnlyAfterCommit() {
+        stubCreateDependencies();
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.create(USER_ID, createRequest());
+
+            verify(generateService, never()).generateAsync(anyLong());
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(TransactionSynchronization::afterCommit);
+            verify(generateService).generateAsync(99L);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("无事务创建：异步生成立即触发")
+    void generateTriggeredImmediatelyWithoutTransaction() {
+        stubCreateDependencies();
+
+        service.create(USER_ID, createRequest());
+
+        verify(generateService).generateAsync(99L);
+    }
+
+    @Test
+    @DisplayName("手工编辑：任务数超过 60 直接拒绝")
+    void updateTreeRejectsTooManyTasks() {
+        when(studyPlanMapper.selectById(PLAN_ID)).thenReturn(draftPlan());
+
+        assertThatThrownBy(() -> service.updateTree(USER_ID, PLAN_ID, updateRequest(61, 30)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("60");
+        verify(treeService, never()).replaceTree(anyLong(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("手工编辑：总时长超预算 10% 直接拒绝")
+    void updateTreeRejectsOverBudget() {
+        when(studyPlanMapper.selectById(PLAN_ID)).thenReturn(draftPlan());
+
+        // 60 × 30 = 1800 分钟；weeklyHours=1、90 天 ≈ 12 周 → 预算 648 分钟，远超 110%
+        assertThatThrownBy(() -> service.updateTree(USER_ID, PLAN_ID, updateRequest(60, 30)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("预算");
+        verify(treeService, never()).replaceTree(anyLong(), anyInt(), any());
+    }
+
+    private StudyPlan draftPlan() {
+        StudyPlan p = new StudyPlan();
+        p.setId(PLAN_ID);
+        p.setUserId(USER_ID);
+        p.setStatus(StudyPlan.STATUS_DRAFT);
+        p.setCurrentVersion(VERSION);
+        p.setTitle("测试计划");
+        p.setGoalType(StudyPlan.GOAL_TYPE_EXAM);
+        p.setDeadline(LocalDate.now().plusDays(90));
+        p.setWeeklyHours(new BigDecimal("1"));
+        return p;
+    }
+
+    private PlanTreeUpdateRequest updateRequest(int taskCount, int estMinutes) {
+        PlanTreeUpdateRequest req = new PlanTreeUpdateRequest();
+        PlanTreeUpdateRequest.Phase phase = new PlanTreeUpdateRequest.Phase();
+        phase.setName("阶段一");
+        List<PlanTreeUpdateRequest.Task> tasks = new java.util.ArrayList<>();
+        for (int i = 1; i <= taskCount; i++) {
+            PlanTreeUpdateRequest.Task t = new PlanTreeUpdateRequest.Task();
+            t.setTitle("任务" + i);
+            t.setEstMinutes(estMinutes);
+            t.setPriority(2);
+            tasks.add(t);
+        }
+        phase.setTasks(tasks);
+        req.setPhases(List.of(phase));
+        return req;
+    }
+
+    /** create() 需要：insert 回填主键、detail 能按新 id 读回计划 */
+    private void stubCreateDependencies() {
+        StudyPlan created = new StudyPlan();
+        created.setId(99L);
+        created.setUserId(USER_ID);
+        created.setStatus(StudyPlan.STATUS_GENERATING);
+        created.setCurrentVersion(1);
+        created.setGoalType(StudyPlan.GOAL_TYPE_EXAM);
+        created.setTitle("考研英语一");
+        created.setSubjects(List.of("英语"));
+
+        doAnswer(inv -> {
+            StudyPlan inserted = inv.getArgument(0);
+            inserted.setId(99L);
+            return 1;
+        }).when(studyPlanMapper).insert(any(StudyPlan.class));
+        when(studyPlanMapper.selectById(99L)).thenReturn(created);
+    }
+
+    private PlanCreateRequest createRequest() {
+        PlanCreateRequest req = new PlanCreateRequest();
+        req.setTitle("考研英语一");
+        req.setGoalType(StudyPlan.GOAL_TYPE_EXAM);
+        req.setDeadline(LocalDate.now().plusDays(90));
+        req.setWeeklyHours(new BigDecimal("10"));
+        req.setBaseLevel(StudyPlan.BASE_BASIC);
+        req.setSubjects(List.of("英语"));
+        return req;
     }
 
     private PlanScheduleVO.TaskItem task(Long id, String title, String status,

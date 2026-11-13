@@ -20,8 +20,9 @@ public final class ChatViews {
 
     public static final List<ChatOption> GOAL_TYPE_OPTIONS = List.of(
             ChatOption.goal("升学考试", "EXAM", "考研 / 保研 / 专升本"),
-            ChatOption.goal("考公 / 考研", "EXAM", "公务员 / 事业单位 / 考研"),
-            ChatOption.goal("资格证书", "SKILL", "教资 / 四六级 / 执医"),
+            ChatOption.goal("考公 / 考编", "EXAM", "公务员 / 事业单位 / 选调"),
+            ChatOption.goal("四六级 / 语言考试", "EXAM", "四六级 / 雅思 / 托福"),
+            ChatOption.goal("资格证书", "SKILL", "教资 / 执医 / 技能认证"),
             ChatOption.goal("其他学习目标", "SKILL", "技能练习 / 自我提升"));
 
     public static final List<ChatOption> BASE_LEVEL_OPTIONS = List.of(

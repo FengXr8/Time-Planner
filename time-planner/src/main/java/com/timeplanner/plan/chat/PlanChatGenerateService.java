@@ -127,9 +127,12 @@ public class PlanChatGenerateService {
             int attempt = plan.getGenerationAttempt() == null ? 0 : plan.getGenerationAttempt();
             UpdateWrapper<StudyPlan> uw = new UpdateWrapper<StudyPlan>()
                     .eq("id", plan.getId())
+                    .eq("deleted", 0)
                     .eq("generation_attempt", attempt)
                     .setSql("generation_attempt = generation_attempt + 1")
-                    .set("generation_lease_until", now.plusMinutes(leaseMinutes));
+                    .set("generation_lease_until", now.plusMinutes(leaseMinutes))
+                    // 刷新 updated_at：超时兜底以它为"本轮生成开始时间"，否则老计划接管会被立即判死
+                    .set("updated_at", now);
             int rows = planMapper.update(null, uw);
             if (rows == 1) {
                 log.warn("[PlanChat] 接管死任务 planId={} sessionId={} attempt={}",
@@ -143,9 +146,12 @@ public class PlanChatGenerateService {
         if (StudyPlan.STATUS_FAILED.equals(status)) {
             UpdateWrapper<StudyPlan> uw = new UpdateWrapper<StudyPlan>()
                     .eq("id", plan.getId())
+                    .eq("deleted", 0)
                     .eq("status", StudyPlan.STATUS_FAILED)
                     .set("status", StudyPlan.STATUS_GENERATING)
                     .set("generation_lease_until", now.plusMinutes(leaseMinutes))
+                    // 刷新 updated_at：超时兜底以它为"本轮生成开始时间"，否则老计划重试会被立即判死
+                    .set("updated_at", now)
                     .setSql("generation_attempt = generation_attempt + 1");
             int rows = planMapper.update(null, uw);
             if (rows == 1) {

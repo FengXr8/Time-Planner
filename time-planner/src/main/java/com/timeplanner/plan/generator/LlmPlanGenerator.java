@@ -90,6 +90,13 @@ public class LlmPlanGenerator implements PlanGenerator {
                     promptTokens = usage.getPromptTokens();
                     completionTokens = usage.getCompletionTokens();
                 }
+                // 显式识别截断：max-tokens 触发时 JSON 必然不完整，继续走解析重试只会烧 token。
+                // 直接按调用失败留痕并抛给上层 L3 降级，避免被误记为"解析失败"。
+                String finishReason = resp.getResult().getMetadata() == null
+                        ? null : resp.getResult().getMetadata().getFinishReason();
+                if ("length".equalsIgnoreCase(finishReason)) {
+                    throw new IllegalStateException("输出被 max-tokens 截断（finish_reason=length）");
+                }
                 try {
                     PlanSuggestion suggestion = converter.convert(content);
                     logService.record(ctx.userId(), ctx.planId(), tpl.getId(), ctx.scene(), attempt,

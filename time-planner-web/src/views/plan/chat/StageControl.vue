@@ -276,10 +276,12 @@ const pickChip = (opt, multi) => {
 
 const submitMulti = () => {
   const labels = options.value.filter(o => picked.value.includes(o.value ?? o.label))
-  emit('confirm', {
-    opKind: v.value?.opKind || 'SET_MULTI_CHOICE',
-    payload: { values: picked.value, labels: labels.map(o => o.label) }
-  })
+  if (!v.value?.opKind) {
+    // 后端未声明 opKind 时不猜测操作类型，退化为文本通道，避免触发 400
+    emit('send', labels.map(o => o.label).join('、'))
+    return
+  }
+  emit('confirm', { opKind: v.value.opKind, payload: { values: picked.value, labels: labels.map(o => o.label) } })
 }
 
 const pickChoice = opt => {
@@ -288,7 +290,12 @@ const pickChoice = opt => {
     emit('confirm', { opKind: 'SET_BASE_LEVEL', payload: { baseLevel: opt.value } })
     return
   }
-  emit('confirm', { opKind: v.value?.opKind || 'SET_CHOICE', payload: { value: opt.value ?? opt.label, label: opt.label } })
+  if (!v.value?.opKind) {
+    // 同上：未声明 opKind 时走文本通道，不发送后端不支持的 SET_CHOICE
+    emit('send', opt.label)
+    return
+  }
+  emit('confirm', { opKind: v.value.opKind, payload: { value: opt.value ?? opt.label, label: opt.label } })
 }
 
 const addSubject = () => {

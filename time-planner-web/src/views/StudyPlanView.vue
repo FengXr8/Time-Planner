@@ -93,8 +93,15 @@
     <DispatchResult v-else-if="mode === 'dispatch' && activePlan && dispatchResult"
                     :plan="activePlan" :result="dispatchResult" @back="backToList" />
 
-    <!-- 执行情况抽屉：不离开列表页 -->
-    <el-drawer v-model="progressDrawer" title="执行情况" size="420px">
+    <!-- 执行情况抽屉：不离开列表页，左缘手柄拖拽调宽 + 全屏 -->
+    <el-drawer v-model="progressDrawer" class="exec-drawer" :size="drawerSize">
+      <template #header>
+        <div class="exec-drawer-header">
+          <span>执行情况</span>
+          <el-button text size="small" @click="toggleFullscreen">{{ isFullscreen ? '还原' : '全屏' }}</el-button>
+        </div>
+      </template>
+      <div class="exec-drawer-grip" title="按住左右拖拽调宽" @pointerdown="onGripDown">⋮</div>
       <PlanProgressCard v-if="progressPlan" :plan="progressPlan"
                         @updated="onProgressUpdated" @replan="openReplan(progressPlan)" />
       <PlanScheduleTimeline v-if="progressPlan" :plan="progressPlan" />
@@ -131,6 +138,45 @@ const progressDrawer = ref(false)
 const progressPlan = ref(null)
 const replanDrawer = ref(false)
 const replanPlan = ref(null)
+
+// 执行情况抽屉：手柄拖拽调宽 + 全屏切换，拖拽结果记忆到 localStorage
+const drawerSize = ref(localStorage.getItem('planExecDrawerWidth') || '560px')
+const isFullscreen = ref(false)
+let prevDrawerSize = ''
+
+const toggleFullscreen = () => {
+  if (isFullscreen.value) {
+    drawerSize.value = prevDrawerSize || '560px'
+    isFullscreen.value = false
+  } else {
+    prevDrawerSize = drawerSize.value
+    drawerSize.value = '100%'
+    isFullscreen.value = true
+  }
+}
+
+const onGripDown = e => {
+  const grip = e.currentTarget
+  const startX = e.clientX
+  const startWidth = isFullscreen.value ? window.innerWidth : (parseInt(drawerSize.value) || 560)
+  grip.setPointerCapture(e.pointerId)
+  const move = ev => {
+    const max = Math.floor(window.innerWidth * 0.9)
+    const w = Math.min(max, Math.max(360, startWidth + (startX - ev.clientX)))
+    isFullscreen.value = false
+    drawerSize.value = `${w}px`
+  }
+  const up = () => {
+    grip.removeEventListener('pointermove', move)
+    grip.removeEventListener('pointerup', up)
+    grip.removeEventListener('pointercancel', up)
+    localStorage.setItem('planExecDrawerWidth', drawerSize.value)
+  }
+  grip.addEventListener('pointermove', move)
+  grip.addEventListener('pointerup', up)
+  grip.addEventListener('pointercancel', up)
+  e.preventDefault()
+}
 
 const statusText = s => ({ GENERATING: '生成中', DRAFT: '草稿', CONFIRMED: '已确认', PAUSED: '已暂停', COMPLETED: '已完成', FAILED: '生成失败' }[s] || s)
 const statusType = s => ({ GENERATING: 'warning', DRAFT: 'primary', CONFIRMED: 'success', FAILED: 'danger' }[s] || 'info')
@@ -344,4 +390,8 @@ onMounted(() => {
 .list-header { display: flex; justify-content: space-between; align-items: center; }
 .list-actions { display: flex; gap: 8px; }
 .list-toolbar { display: flex; gap: 12px; margin-bottom: 12px; }
+.exec-drawer-header { display: flex; align-items: center; justify-content: space-between; width: 100%; font-size: 16px; font-weight: 600; color: #303133; }
+.exec-drawer-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; z-index: 10; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; user-select: none; color: #c0c4cc; font-size: 14px; }
+.exec-drawer-grip:hover { background: #ecf5ff; color: #409eff; }
+:deep(.exec-drawer .el-drawer__header) { margin-bottom: 0; padding-bottom: 12px; }
 </style>

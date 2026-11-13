@@ -40,6 +40,8 @@ public class PlanScheduleVO {
         private Long planTaskId;
         private String title;
         private String subject;
+        /** 任务完成标准，可能为空 */
+        private String completionCriteria;
         private Integer estMinutes;
         private Integer priority;
         private String status;

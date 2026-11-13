@@ -15,7 +15,7 @@ spring:
         options:
           model: deepseek-chat                   # 非 thinking 模式（官方映射 deepseek-v4-flash 非思考态）；thinking 会污染 content 致 JSON 解析失败
           temperature: 0.3                       # 计划生成要稳定不要发散
-          max-tokens: 8192                       # completion 上限：实测均值 ~11k、长尾 19k，8k 可截断 JSON 外垃圾同时不丢合法输出
+          max-tokens: 8192                       # DeepSeek 单次 completion 上限；超长输出会以 finish_reason=length 截断，代码侧已识别并直接降级 RULE
       # 只用 chat，关闭其余模型装配：减少启动校验面，避免误用
       image:
         enabled: false
@@ -47,9 +47,12 @@ timeplanner:
   plan:
     generator: rule              # llm | rule —— 降级总开关（对应"关闭AI功能"NFR），默认 rule 保证离线闭环
     daily-cap-minutes: 300       # 单日学习负荷硬顶（分钟）
-    async-timeout-seconds: 90    # LLM 调用墙钟超时（CompletableFuture.orTimeout），超时即降级 RULE；需小于前端轮询上限 120s
+    async-timeout-seconds: 90    # 单次 LLM 调用墙钟超时（orTimeout）；非整条生成链上限，解析重试与调用重试会串接
     parse-retry: 2               # LLM 输出解析失败重试次数（self-correction）
     call-retry: 2                # LLM 调用临时性错误（429/超时/5xx）退避重试次数，非临时性错误（401/402）不重试
+    # 生成兜底阈值：基于 updated_at（本轮进入 GENERATING 的时间）。必须 > LLM 最坏合法链（约 7.6 分钟）
+    # 且 < chat 租约 20 分钟，否则会出现"还在生成就被判 FAILED"或"僵尸计划长期占位"
+    generation-timeout-minutes: 15
     chat:                        # 模块 D 对话层（B1）：与生成器的 generator 开关解耦
       llm-enabled: true          # 参与点①②总开关；false 时直接走模板降级（确定性控件照常可用）
       slot-timeout-seconds: 8    # 单次抽取墙钟超时（短任务，明显小于生成链 90s）

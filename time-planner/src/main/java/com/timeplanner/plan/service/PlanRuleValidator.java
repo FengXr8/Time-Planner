@@ -30,8 +30,13 @@ public class PlanRuleValidator {
 
     public static final int MIN_MINUTES = 30;
     public static final int MAX_MINUTES = 180;
+    /** SKILL 场景按技能训练口径收敛：单次 20~90 分钟，与 SKILL 提示词模板一致 */
+    public static final int SKILL_MIN_MINUTES = 20;
+    public static final int SKILL_MAX_MINUTES = 90;
     public static final int MIN_PHASES = 3;
     public static final int MAX_PHASES = 5;
+    /** 任务总数硬上限：提示词之外的最后一道护栏，避免超大计划拖垮排程与前端渲染 */
+    public static final int MAX_TASKS = 60;
 
     /** 校验结果：修正后的计划 + 修正项 + 警告项 */
     public record ValidationResult(PlanSuggestion suggestion, List<String> corrections, List<String> warnings) {
@@ -94,17 +99,44 @@ public class PlanRuleValidator {
             phases = rebuilt;
         }
 
-        // 2/3. 单任务时长 clamp、priority 修正
+        // 1.5 任务总数上限 60：按阶段顺序保留前 60 条，尾部整体裁剪
+        int totalTasks = phases.stream().mapToInt(p -> p.tasks().size()).sum();
+        if (totalTasks > MAX_TASKS) {
+            int remain = MAX_TASKS;
+            int removed = 0;
+            List<PhaseSuggestion> capped = new ArrayList<>();
+            for (PhaseSuggestion p : phases) {
+                if (remain <= 0) {
+                    removed += p.tasks().size();
+                    continue;
+                }
+                if (p.tasks().size() <= remain) {
+                    capped.add(p);
+                    remain -= p.tasks().size();
+                } else {
+                    removed += p.tasks().size() - remain;
+                    capped.add(new PhaseSuggestion(p.name(), p.goal(),
+                            new ArrayList<>(p.tasks().subList(0, remain))));
+                    remain = 0;
+                }
+            }
+            phases = capped;
+            corrections.add("任务总数 " + totalTasks + " 超过上限 " + MAX_TASKS + "，裁剪尾部 " + removed + " 条");
+        }
+
+        // 2/3. 单任务时长 clamp（按场景取值区间）、priority 修正
+        int minMinutes = minMinutes(ctx.scene());
+        int maxMinutes = maxMinutes(ctx.scene());
         int clamped = 0;
         int priorityFixed = 0;
         List<PhaseSuggestion> normalized = new ArrayList<>();
         for (PhaseSuggestion p : phases) {
             List<TaskSuggestion> tasks = new ArrayList<>();
             for (TaskSuggestion t : p.tasks()) {
-                int est = t.estMinutes() == null ? MIN_MINUTES : t.estMinutes();
-                if (est < MIN_MINUTES || est > MAX_MINUTES) {
+                int est = t.estMinutes() == null ? minMinutes : t.estMinutes();
+                if (est < minMinutes || est > maxMinutes) {
                     clamped++;
-                    est = Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, est));
+                    est = Math.max(minMinutes, Math.min(maxMinutes, est));
                 }
                 Integer pri = t.priority();
                 if (pri == null || pri < 1 || pri > 3) {
@@ -117,13 +149,13 @@ public class PlanRuleValidator {
         }
         phases = normalized;
         if (clamped > 0) {
-            corrections.add("任务时长越界 clamp 到 30~180：" + clamped + " 条");
+            corrections.add("任务时长越界 clamp 到 " + minMinutes + "~" + maxMinutes + "：" + clamped + " 条");
         }
         if (priorityFixed > 0) {
             corrections.add("优先级非法置为 2：" + priorityFixed + " 条");
         }
 
-        // 4. 总量预算：Σest > budget×1.1 → 按比例缩放至 budget
+        // 4. 总量预算：Σest > budget×1.1 → 按比例缩放至 budget（缩放后再次 clamp，避免低于场景下限）
         int sum = phases.stream().flatMap(p -> p.tasks().stream()).mapToInt(TaskSuggestion::estMinutes).sum();
         if (ctx.budgetMinutes() > 0 && sum > ctx.budgetMinutes() * 1.1) {
             double ratio = (double) ctx.budgetMinutes() / sum;
@@ -131,27 +163,35 @@ public class PlanRuleValidator {
             for (PhaseSuggestion p : phases) {
                 List<TaskSuggestion> tasks = p.tasks().stream()
                         .map(t -> new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(),
-                                Math.max(1, (int) Math.round(t.estMinutes() * ratio)), t.priority()))
+                                Math.max(minMinutes, Math.min(maxMinutes,
+                                        (int) Math.round(t.estMinutes() * ratio))), t.priority()))
                         .toList();
                 scaled.add(new PhaseSuggestion(p.name(), p.goal(), tasks));
             }
             corrections.add("总量 " + sum + " 分钟超预算，按比例 " + String.format("%.2f", ratio) + " 缩放至 "
                     + ctx.budgetMinutes() + " 分钟");
             phases = scaled;
+            int scaledSum = phases.stream().flatMap(p -> p.tasks().stream())
+                    .mapToInt(TaskSuggestion::estMinutes).sum();
+            if (scaledSum > ctx.budgetMinutes() * 1.1) {
+                corrections.add("缩放后受单任务 " + minMinutes + " 分钟下限约束，总量仍为 " + scaledSum
+                        + " 分钟（高于预算），已保留并提示用户调整任务数");
+            }
         }
 
-        // 5. 科目覆盖 <80% 仅 warning（不修正）
+        // 5. 科目覆盖 <80% 仅 warning（不修正）；按去空格 + 包含关系匹配，兼容"数学/高等数学"等变体
         List<String> declared = ctx.subjects();
         if (!declared.isEmpty()) {
             Set<String> covered = new HashSet<>();
             phases.forEach(p -> p.tasks().forEach(t -> {
-                if (t.subject() != null) {
-                    covered.add(t.subject());
+                String s = normalizeSubject(t.subject());
+                if (!s.isEmpty()) {
+                    covered.add(s);
                 }
             }));
-            long hit = declared.stream().filter(covered::contains).count();
+            long hit = declared.stream().filter(d -> covers(covered, d)).count();
             if (hit * 1.0 / declared.size() < 0.8) {
-                List<String> missing = declared.stream().filter(s -> !covered.contains(s)).toList();
+                List<String> missing = declared.stream().filter(d -> !covers(covered, d)).toList();
                 warnings.add("以下声明科目未被任务覆盖：" + String.join("、", missing) + "，请在预览页补充或调整");
             }
         }
@@ -160,5 +200,22 @@ public class PlanRuleValidator {
         corrections.forEach(c -> log.info("[PlanRuleValidator] 修正：{}", c));
         warnings.forEach(w -> log.warn("[PlanRuleValidator] 警告：{}", w));
         return new ValidationResult(result, corrections, warnings);
+    }
+
+    private static int minMinutes(String scene) {
+        return "SKILL".equalsIgnoreCase(scene) ? SKILL_MIN_MINUTES : MIN_MINUTES;
+    }
+
+    private static int maxMinutes(String scene) {
+        return "SKILL".equalsIgnoreCase(scene) ? SKILL_MAX_MINUTES : MAX_MINUTES;
+    }
+
+    private static String normalizeSubject(String subject) {
+        return subject == null ? "" : subject.replaceAll("\\s+", "").toLowerCase();
+    }
+
+    private static boolean covers(Set<String> covered, String declared) {
+        String d = normalizeSubject(declared);
+        return !d.isEmpty() && covered.stream().anyMatch(c -> c.contains(d) || d.contains(c));
     }
 }

@@ -29,6 +29,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -105,13 +107,35 @@ public class StudyPlanService {
         plan.setCurrentVersion(1);
         studyPlanMapper.insert(plan);
 
-        try {
-            generateService.generateAsync(plan.getId());
-        } catch (TaskRejectedException e) {
-            log.error("[Plan] 生成线程池已满，planId={} 置 FAILED", plan.getId());
-            generateService.markFailed(plan.getId());
-        }
+        triggerGenerateAfterCommit(plan.getId());
         return detail(userId, plan.getId());
+    }
+
+    /**
+     * 异步生成必须在事务提交后触发：copy() 等事务内调用方在提交前插入的主表行，
+     * 异步线程读不到（selectById 返回 null 会静默跳过），计划将永久停留 GENERATING。
+     */
+    private void triggerGenerateAfterCommit(Long planId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    startGenerate(planId);
+                }
+            });
+            return;
+        }
+        startGenerate(planId);
+    }
+
+    /** 线程池拒绝时同步置 FAILED，保证前端轮询必见终态 */
+    private void startGenerate(Long planId) {
+        try {
+            generateService.generateAsync(planId);
+        } catch (TaskRejectedException e) {
+            log.error("[Plan] 生成线程池已满，planId={} 置 FAILED", planId);
+            generateService.markFailed(planId);
+        }
     }
 
     /** 我的计划列表（新建在前；FAILED 不再过滤，交由前端红色标记并提供删除） */
@@ -183,6 +207,22 @@ public class StudyPlanService {
                                 t.getCompletionCriteria(), t.getEstMinutes(), t.getPriority()))
                         .toList()))
                 .toList());
+
+        // 手工编辑与生成结果使用同一套硬约束，避免绕过 L2 提交超大/超预算计划
+        int taskCount = suggestion.phases().stream().mapToInt(p -> p.tasks().size()).sum();
+        if (taskCount > PlanRuleValidator.MAX_TASKS) {
+            throw new BizException(1001, "任务总数不能超过 " + PlanRuleValidator.MAX_TASKS + " 条");
+        }
+        int totalMinutes = suggestion.phases().stream()
+                .flatMap(p -> p.tasks().stream())
+                .mapToInt(t -> t.estMinutes() == null ? 0 : t.estMinutes())
+                .sum();
+        int budgetMinutes = PlanContext.from(plan).budgetMinutes();
+        if (budgetMinutes > 0 && totalMinutes > Math.round(budgetMinutes * 1.1)) {
+            throw new BizException(1001, "任务总时长 " + totalMinutes + " 分钟超过预算 "
+                    + budgetMinutes + " 分钟（允许 10% 浮动）");
+        }
+
         treeService.replaceTree(plan.getId(), plan.getCurrentVersion(), suggestion);
         saveMetaIfChanged(plan, req);
         return detail(userId, id);
@@ -295,8 +335,9 @@ public class StudyPlanService {
      * 1) 状态条件更新：deleteIfNotDispatched 仅在状态属于允许集合且未删除时置 deleted=1，
      *    若受影响行数为 0，说明状态已被并发推进（如 GENERATING→DRAFT/CONFIRMED）或已被删除，抛 1009。
      * 2) 级联清理：study_plan 逻辑删除（保留审计），plan_phase/plan_task 物理删除（表无 deleted 字段）。
-     * 3) 与生成任务并发安全：generateAsync 的终态推进走 markDraftIfGenerating 条件更新，
-     *    若删除先置 deleted=1 则生成方返回 0 行并回滚已插入的树，不会产生孤儿阶段/任务。
+     * 3) 与生成任务并发安全：generateAsync 先以 status+generation_attempt 条件抢占 DRAFT，
+     *    成功后才在同一事务内落树；若删除先置 deleted=1 或重试已递增 attempt，守卫返回 0 行，
+     *    本次结果整体丢弃且不写任何阶段/任务，不会产生孤儿数据，也不会覆盖新一轮结果。
      */
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long userId, Long id) {

@@ -46,11 +46,12 @@ export const BASE_LEVEL_TEXT = {
   ADVANCED: '扎实进阶'
 }
 
-/** 四类目标 chip：原型是 4 项，槽位只有 EXAM/SKILL，按 §6-D2 由前端映射并回传 label */
+/** 目标 chip：槽位只有 EXAM/SKILL，按 §6-D2 由前端映射并回传 label */
 export const GOAL_TYPE_OPTIONS = [
   { label: '升学考试', goalType: 'EXAM', hint: '考研 / 保研 / 专升本' },
-  { label: '考公 / 考研', goalType: 'EXAM', hint: '公务员 / 事业单位 / 考研' },
-  { label: '资格证书', goalType: 'SKILL', hint: '教资 / 四六级 / 执医' },
+  { label: '考公 / 考编', goalType: 'EXAM', hint: '公务员 / 事业单位 / 选调' },
+  { label: '四六级 / 语言考试', goalType: 'EXAM', hint: '四六级 / 雅思 / 托福' },
+  { label: '资格证书', goalType: 'SKILL', hint: '教资 / 执医 / 技能认证' },
   { label: '其他学习目标', goalType: 'SKILL', hint: '技能练习 / 自我提升' }
 ]
 
@@ -167,5 +168,5 @@ export function resolveGoalType(option = {}) {
   if (option.goalType === 'EXAM' || option.goalType === 'SKILL') return option.goalType
   if (option.value === 'EXAM' || option.value === 'SKILL') return option.value
   const label = String(option.label || '')
-  return /升学|考研|考公|高考|专升本|保研/.test(label) ? 'EXAM' : 'SKILL'
+  return /升学|考研|考公|考编|高考|专升本|保研|四六级|雅思|托福|语言考试/.test(label) ? 'EXAM' : 'SKILL'
 }
