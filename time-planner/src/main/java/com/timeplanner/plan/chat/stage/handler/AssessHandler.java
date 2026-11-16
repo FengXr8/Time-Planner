@@ -39,6 +39,15 @@ public class AssessHandler implements StageHandler {
     public void handle(Turn turn) {
         String text = turn.text() == null ? "" : turn.text().trim();
         String level = matchLevel(text);
+
+        // R1：跳过分支（用户明确说"跳过/不测/先不填"）
+        if (level == null && isSkip(text)) {
+            ChatSlotCodec.putBaseLevelSkipped(turn.slots(), true);
+            turn.stage(ChatStage.MATERIAL);
+            turn.say(StageTexts.ASSESS_SKIPPED);
+            return;
+        }
+
         if (level == null) {
             turn.say(StageTexts.ASSESS_RETRY);
             return;
@@ -47,6 +56,11 @@ public class AssessHandler implements StageHandler {
         String label = ChatSlotCodec.baseLevelLabel(level);
         turn.stage(ChatStage.MATERIAL);
         turn.say(turn.editing() ? StageTexts.assessUpdated(label) : StageTexts.assessOk(label), label);
+    }
+
+    private static boolean isSkip(String text) {
+        return text.contains("跳过") || text.contains("不测") || text.contains("先不填")
+                || text.contains("先不做") || text.contains("不清楚") || text.contains("不确定");
     }
 
     public static String matchLevel(String text) {

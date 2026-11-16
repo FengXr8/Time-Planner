@@ -1,7 +1,106 @@
 <template>
   <div v-if="v && v.control !== 'NONE'" class="stage-control">
-    <!-- 单选 / 多选 chip -->
-    <div v-if="v.control === 'CHIPS'" class="chips">
+    <!-- 四类目标大类（后端 GOAL_TYPE_CHOICE / 兜底） -->
+    <div v-if="v.control === 'GOAL_TYPE_CHOICE'" class="goal-type-choice">
+      <button
+        v-for="opt in options"
+        :key="opt.label + (opt.value || opt.goalType || '')"
+        type="button"
+        class="goal-card"
+        :disabled="busy"
+        @click="pickGoalCard(opt)"
+      >
+        <b>{{ opt.label }}</b>
+        <small v-if="opt.hint">{{ opt.hint }}</small>
+      </button>
+    </div>
+
+    <!-- LLM 候选卡（后端 GOAL_TYPE_SUGGEST） -->
+    <div v-else-if="v.control === 'GOAL_TYPE_SUGGEST'" class="goal-type-choice">
+      <button
+        v-for="opt in options"
+        :key="opt.label + (opt.value || opt.goalType || '')"
+        type="button"
+        class="goal-card suggest"
+        :disabled="busy"
+        @click="pickGoalCard(opt)"
+      >
+        <b>{{ opt.label }}</b>
+        <span v-if="opt.confidence != null" class="confidence">{{ Math.round(Number(opt.confidence) * 100) }}%</span>
+        <small v-if="opt.reason" class="reason">{{ opt.reason }}</small>
+      </button>
+    </div>
+
+    <!-- EXAM_PROFILE：字段 / 科目 输入 -->
+    <div v-else-if="v.control === 'EXAM_PROFILE_INPUT'" class="exam-profile">
+      <div v-if="v.payload?.notice" class="notice-tip">⚠ {{ v.payload.notice }}</div>
+
+      <!-- 字段填写 -->
+      <div v-if="v.payload?.mode === 'FIELDS' && v.payload.fields?.length" class="profile-fields">
+        <div v-for="f in v.payload.fields" :key="f.key" class="field-row">
+          <label>{{ f.label }}</label>
+          <el-input
+            :model-value="profileFieldValues[f.key]"
+            size="small"
+            :placeholder="'请填写' + f.label"
+            :disabled="busy"
+            @update:model-value="profileFieldValues[f.key] = $event"
+          />
+        </div>
+        <el-button type="primary" size="small" :loading="busy" :disabled="!canSubmitFields" @click="submitFields">
+          保存信息 →
+        </el-button>
+      </div>
+
+      <!-- 科目输入（文本多行） -->
+      <div v-else class="subject-input-area">
+        <div v-if="v.payload?.subjectSuggestion?.length" class="suggestion">
+          <small>常见科目提示（仅供参考）：</small>
+          <div class="suggestion-chips">
+            <span v-for="s in v.payload.subjectSuggestion" :key="s" class="sug-chip">{{ s }}</span>
+          </div>
+        </div>
+        <el-input
+          v-model="subjectTextDraft"
+          type="textarea"
+          :rows="3"
+          resize="none"
+          maxlength="1000"
+          show-word-limit
+          placeholder="按「政治｜英语一｜数学一｜专业课」的格式输入科目，可写多行"
+        />
+        <div class="row-actions">
+          <el-button
+            type="primary"
+            size="small"
+            :loading="busy"
+            :disabled="!subjectTextDraft.trim()"
+            @click="submitExamSubjects"
+          >
+            确认科目 →
+          </el-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- EXAM_PROFILE：科目确认卡 -->
+    <div v-else-if="v.control === 'EXAM_PROFILE_CONFIRM'" class="exam-profile">
+      <div v-if="v.payload?.notice" class="notice-tip">⚠ {{ v.payload.notice }}</div>
+      <div class="subjects-confirm">
+        <div v-for="s in v.payload?.subjects || []" :key="s.name" class="subject-pill">
+          {{ s.name }}
+        </div>
+      </div>
+      <div class="row-actions">
+        <el-button size="small" :disabled="busy" @click="rejectExamSubjects">重新输入</el-button>
+        <el-button type="primary" size="small" :loading="busy" :disabled="busy" @click="acceptExamSubjects">
+          确认科目 →
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 单选 / 多选 chip（旧控件兜底） -->
+    <div v-else-if="v.control === 'CHIPS'" class="chips">
       <button
         v-for="opt in options"
         :key="opt.label + (opt.value || '')"
@@ -125,14 +224,14 @@
       <div class="chips">
         <button
           v-for="h in v.options || []"
-          :key="h"
+          :key="optKey(h)"
           type="button"
           class="chip"
-          :class="{ sel: Number(hoursDraft) === Number(h) }"
+          :class="{ sel: Number(hoursDraft) === Number(optValue(h)) }"
           :disabled="busy"
-          @click="submitHours(h)"
+          @click="submitHours(optValue(h))"
         >
-          {{ h }} 小时/周
+          {{ optLabel(h) }} 小时/周
         </button>
         <button type="button" class="chip sel" :disabled="busy" @click="submitHours()">确认 →</button>
       </div>
@@ -207,6 +306,18 @@ const pickerOpen = ref(false)
 const hoursDraft = ref(8)
 const materialDraft = ref('')
 
+/* ---------------- EXAM_PROFILE 相关草稿 ---------------- */
+const profileFieldValues = ref({})
+const subjectTextDraft = ref('')
+const canSubmitFields = computed(() => {
+  const fields = v.value?.payload?.fields || []
+  if (!fields.length) return false
+  return fields.every(f => {
+    const val = profileFieldValues.value[f.key]
+    return val && String(val).trim()
+  })
+})
+
 const MISSING_TEXT = {
   goalType: '目标类型',
   title: '计划名称',
@@ -237,6 +348,22 @@ const isPastDate = date => date.getTime() < Date.now() - 86400000
 
 const isPicked = opt => picked.value.includes(opt.value ?? opt.label)
 
+/** 兼容后端下发的 options：可能是纯值（string/number），也可能是 ChatOption 对象 */
+const optValue = item => {
+  if (item == null) return null
+  if (typeof item === 'object') return item.value ?? item.label ?? item
+  return item
+}
+const optLabel = item => {
+  if (item == null) return ''
+  if (typeof item === 'object') return item.label ?? item.value ?? String(item)
+  return String(item)
+}
+const optKey = item => {
+  const v = optValue(item)
+  return v != null ? String(v) : String(item)
+}
+
 /** 换阶段（或换控件类型）时重置本地草稿，避免把上一步的选择带进来 */
 const resetDraft = () => {
   picked.value = []
@@ -246,6 +373,8 @@ const resetDraft = () => {
   subjectDraft.value = (props.slots?.subjects || []).map(s => String(s))
   hoursDraft.value = Number(props.slots?.weeklyHours) > 0 ? Number(props.slots.weeklyHours) : 8
   materialDraft.value = props.slots?.referenceMaterial || ''
+  profileFieldValues.value = {}
+  subjectTextDraft.value = ''
 }
 watch(() => [props.stage, v.value?.control], resetDraft, { immediate: true })
 
@@ -349,6 +478,53 @@ const submitMaterial = () => {
   if (!text) return
   emit('confirm', { opKind: 'SET_MATERIAL', payload: { referenceMaterial: text } })
 }
+
+/* ---------------- EXAM_PROFILE / GOAL_TYPE_SUGGEST 提交 ---------------- */
+
+/** GOAL_TYPE_CHOICE / GOAL_TYPE_SUGGEST 点击卡片 */
+const pickGoalCard = opt => {
+  const goalType = opt.goalType || opt.value
+  if (!goalType) {
+    ElMessage.warning('无效的目标类型选项')
+    return
+  }
+  emit('confirm', {
+    opKind: 'SET_GOAL_TYPE',
+    payload: {
+      goalType,
+      goalTypeLabel: opt.label || ''
+    }
+  })
+}
+
+/** EXAM_PROFILE_INPUT mode=FIELDS：保存考试信息 */
+const submitFields = () => {
+  if (!canSubmitFields.value) return
+  const fields = {}
+  for (const [k, v] of Object.entries(profileFieldValues.value)) {
+    const val = String(v || '').trim()
+    if (val) fields[k] = val
+  }
+  if (!Object.keys(fields).length) return
+  emit('confirm', { opKind: 'SET_EXAM_FIELDS', payload: { fields } })
+}
+
+/** EXAM_PROFILE_INPUT mode=SUBJECTS：输入科目后直接发文本 */
+const submitExamSubjects = () => {
+  const text = subjectTextDraft.value.trim()
+  if (!text) return
+  emit('send', text)
+}
+
+/** EXAM_PROFILE_CONFIRM：确认科目 */
+const acceptExamSubjects = () => {
+  emit('confirm', { opKind: 'ACCEPT_EXAM_SUBJECTS', payload: {} })
+}
+
+/** EXAM_PROFILE_CONFIRM：重新输入 */
+const rejectExamSubjects = () => {
+  emit('confirm', { opKind: 'REJECT_EXAM_SUBJECTS', payload: {} })
+}
 </script>
 
 <style scoped>
@@ -441,5 +617,95 @@ const submitMaterial = () => {
 .lack-tip {
   margin-top: 10px; font-size: 12px; color: #b4611f;
   background: #fff8f1; border: 1px solid #f5e1cd; border-radius: 8px; padding: 8px 10px;
+}
+
+/* ---------------- 新增控件样式 ---------------- */
+
+/* GOAL_TYPE_CHOICE / GOAL_TYPE_SUGGEST */
+.goal-type-choice {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.goal-card {
+  border: 1px solid #dce4ed;
+  background: #fff;
+  border-radius: 10px;
+  padding: 14px 12px;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color .15s, background .15s;
+  font-family: inherit;
+}
+.goal-card:hover:not(:disabled) { border-color: #438bd5; background: #f5faff; }
+.goal-card:disabled { opacity: .55; cursor: not-allowed; }
+.goal-card b { font-size: 14px; color: #263445; }
+.goal-card small { color: #8a96a6; font-size: 12px; line-height: 1.4; }
+.goal-card .confidence {
+  align-self: flex-end;
+  font-size: 11px;
+  color: #438bd5;
+  font-weight: 600;
+  background: #eaf3fc;
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+.goal-card.suggest .reason {
+  color: #b4611f;
+  font-size: 11px;
+  background: #fff8f1;
+  border-radius: 5px;
+  padding: 4px 6px;
+}
+
+/* EXAM_PROFILE */
+.exam-profile { display: flex; flex-direction: column; gap: 10px; }
+.notice-tip {
+  font-size: 11px;
+  color: #b4611f;
+  background: #fff8f1;
+  border: 1px solid #f5e1cd;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.profile-fields { display: flex; flex-direction: column; gap: 8px; }
+.field-row {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.field-row label {
+  font-size: 12px;
+  color: #58687b;
+  font-weight: 500;
+}
+
+.subject-input-area { display: flex; flex-direction: column; gap: 8px; }
+.suggestion small { color: #8a96a6; font-size: 11px; }
+.suggestion-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.sug-chip {
+  font-size: 11px;
+  color: #6d7a8c;
+  background: #f0f2f5;
+  border-radius: 10px;
+  padding: 2px 8px;
+}
+
+.subjects-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.subject-pill {
+  font-size: 12px;
+  color: #2878c6;
+  background: #f0f7ff;
+  border: 1px solid #cfe3fa;
+  border-radius: 12px;
+  padding: 4px 12px;
 }
 </style>

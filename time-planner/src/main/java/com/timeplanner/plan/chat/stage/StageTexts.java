@@ -1,5 +1,7 @@
 package com.timeplanner.plan.chat.stage;
 
+import java.util.List;
+
 /**
  * 固定话术池（严格模板口径：用户可见回复 100% 出自本类，LLM 不产出任何一句回复）
  * 只在「确定性控件回显」里使用 meta.display 展示用户已选值，不拼接模型原文。
@@ -147,6 +149,52 @@ public final class StageTexts {
     }
 
     public static final String SUMMARY_REVIEW = "请核对摘要：要改哪一项就点右侧的「修改」，确认无误后点「生成计划」。";
+
+    /* ------------------------------ R1：目标大类 / 考试信息 ------------------------------ */
+
+    public static final String GOAL_TYPE_SUGGEST_HINT =
+            "我不太确定该归到哪一类，下面给几个候选，选一个最接近的即可。";
+
+    public static String goalTypeRecognized(String label) {
+        return "我识别为「" + label + "」。确认后继续填目标详情；不对的话可以改选其他分类。";
+    }
+
+    public static String examProfileAskInitial(String label) {
+        return "目标类型记为「" + label + "」。先补充这项考试的关键信息，资料仅作整理，请以官方公告为准。";
+    }
+
+    public static String examProfileAsk(List<String> missing) {
+        String joined = missing == null ? "" : missing.stream()
+                .map(com.timeplanner.plan.chat.service.ExamTypeService::fieldLabel)
+                .reduce((a, b) -> a + "、" + b)
+                .orElse("");
+        return "还差：" + joined + "。请在下方补全后保存。";
+    }
+
+    public static final String EXAM_PROFILE_SUBJECTS_ASK =
+            "关键信息齐了。请按「政治｜英语一｜数学一｜专业课」的格式输入科目，可写多行。\n"
+            + "以下为常见科目提示，仅供参考，请以官方公告/招生目录为准。";
+
+    public static String examProfileConfirm(String joined) {
+        return "待确认科目：" + joined + "\n"
+                + "以上科目未经官方核验，仅供确认参考，请以官方公告/招生目录为准。";
+    }
+
+    public static String examSubjectsAccepted(String joined) {
+        return "科目已确认：" + joined + "。\n接下来确认考试日期。";
+    }
+
+    public static final String EXAM_SUBJECTS_REJECTED = "已取消本次科目，请重新输入。";
+
+    public static final String EXAM_PROFILE_UNSUPPORTED =
+            "这类考试的配置还没准备好，请先换一个目标类型，或改用手动补充。";
+
+    public static final String EXAM_PROJECTION_STALE =
+            "科目资料已变更，请重新确认科目后再生成。";
+
+    public static final String ASSESS_SKIPPED =
+            "这次先不填基础水平，系统会从基础内容开始安排（这不代表你零基础）。\n"
+            + "有教材目录或考纲要点吗？可以粘贴，也可以跳过。";
 
     /* ------------------------------ GOTO / GENERATING ------------------------------ */
 

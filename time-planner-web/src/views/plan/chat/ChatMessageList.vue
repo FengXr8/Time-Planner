@@ -15,6 +15,11 @@
             </div>
           </div>
 
+          <!-- 交互控件槽：内嵌在最后一条 agent 消息里（学段输入、目标卡片、科目确认等都在对话流里） -->
+          <div v-if="isInteractive(msg)" class="interactive-zone">
+            <slot name="interactive" />
+          </div>
+
           <div v-if="msg._failed" class="fail-bar">
             <span>发送未成功</span>
             <el-button link type="primary" size="small" @click="$emit('retry')">重发</el-button>
@@ -55,6 +60,14 @@ const viewport = ref(null)
 const atBottom = ref(true)
 
 const meLetter = computed(() => (store.nickname || '我').slice(0, 1))
+
+/** 交互控件槽：只有最后一条非 pending / 非 failed 的 agent 消息才挂载 */
+const isInteractive = (msg) => {
+  if (!msg || msg.role !== 'AGENT') return false
+  if (msg._pending || msg._failed) return false
+  const last = props.messages[props.messages.length - 1]
+  return last && last.id === msg.id
+}
 
 /** 时间分隔：当天显示“今天 HH:mm”，跨天显示完整日期 */
 const dateLabel = computed(() => {
@@ -178,6 +191,19 @@ defineExpose({ scrollToBottom })
 .typing .dot:nth-child(2) { animation-delay: .16s; }
 .typing .dot:nth-child(3) { animation-delay: .32s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+
+/* 交互控件内嵌区：紧贴气泡，有自己的上边距，不悬浮 */
+.interactive-zone {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #dde4ee;
+  max-width: 620px;
+}
+
+.interactive-zone :deep(.stage-control .chips),
+.interactive-zone :deep(.goal-type-choice) {
+  margin-top: 0;
+}
 
 .jump {
   position: sticky;

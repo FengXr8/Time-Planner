@@ -34,12 +34,12 @@ public class MaterialHandler implements StageHandler {
         }
         ChatSlotCodec.putMaterial(turn.slots(), text);
         turn.stage(ChatStage.SUMMARY_CONFIRM);
-        turn.say(StageTexts.materialOk(text.length()) + "\n" + summaryText(turn.slots()));
+        turn.say(StageTexts.materialOk(text.length()) + "\n" + summaryText(turn.slots(), turn.examProfileJson()));
     }
 
-    /** 摘要话术与"还差什么"共用同一份必填校验 */
-    static String summaryText(java.util.Map<String, Object> slots) {
-        List<String> missing = ChatSlotCodec.validateRequiredSlots(slots);
+    /** 摘要话术与"还差什么"共用同一份必填校验（带 examProfileJson 投影校验） */
+    static String summaryText(java.util.Map<String, Object> slots, String examProfileJson) {
+        List<String> missing = ChatSlotCodec.validateRequiredSlots(slots, examProfileJson);
         return StageTexts.summaryPrompt(ChatSlotCodec.missingText(missing));
     }
 }

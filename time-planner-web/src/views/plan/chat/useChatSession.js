@@ -192,7 +192,13 @@ export function useChatSession() {
       const sid = sidFromRoute || localStorage.getItem(KEY_SID)
       if (sid) {
         try {
-          applySnapshot(await getChatSession(sid))
+          const data = await getChatSession(sid)
+          // 已生成过计划且会话已 CLOSED → 自动清缓存，每次进来都是全新对话
+          if (data.status === 'CLOSED' && data.planId) {
+            localStorage.removeItem(KEY_SID)
+            return await create()
+          }
+          applySnapshot(data)
           return true
         } catch (error) {
           if (error.response?.status !== 404) throw error

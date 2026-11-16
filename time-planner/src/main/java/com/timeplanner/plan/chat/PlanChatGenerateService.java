@@ -2,6 +2,7 @@ package com.timeplanner.plan.chat;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.timeplanner.plan.chat.enums.GoalType;
 import com.timeplanner.plan.chat.entity.PlanChatMessage;
 import com.timeplanner.plan.chat.entity.PlanChatSession;
 import com.timeplanner.plan.chat.stage.ChatStage;
@@ -84,8 +85,12 @@ public class PlanChatGenerateService {
         LocalDateTime now = LocalDateTime.now();
 
         if (plan == null) {
-            List<String> missing = ChatSlotCodec.validateRequiredSlots(slots);
+            List<String> missing = ChatSlotCodec.validateRequiredSlots(slots, session.getExamProfileJson());
             if (!missing.isEmpty()) {
+                if (missing.contains(ChatSlotCodec.EXAM_PROJECTION)) {
+                    backToSubjects(session, slots);
+                    return Outcome.reject(StageTexts.EXAM_PROJECTION_STALE);
+                }
                 return Outcome.reject(StageTexts.missingOnGenerate(ChatSlotCodec.missingText(missing)));
             }
             LocalDate deadline = ChatSlotCodec.deadline(slots);
@@ -188,10 +193,10 @@ public class PlanChatGenerateService {
         StudyPlan plan = new StudyPlan();
         plan.setUserId(session.getUserId());
         plan.setTitle(ChatSlotCodec.title(slots));
-        plan.setGoalType(ChatSlotCodec.goalType(slots));
+        plan.setGoalType(GoalType.parse(ChatSlotCodec.goalType(slots)).toPlanGoalType());
         plan.setDeadline(ChatSlotCodec.deadline(slots));
         plan.setWeeklyHours(ChatSlotCodec.weeklyHours(slots));
-        plan.setBaseLevel(ChatSlotCodec.baseLevel(slots));
+        plan.setBaseLevel(resolveBaseLevel(slots));
         plan.setSubjects(ChatSlotCodec.subjects(slots));
         plan.setReferenceMaterial(ChatSlotCodec.material(slots));
         plan.setStatus(StudyPlan.STATUS_GENERATING);
@@ -254,6 +259,36 @@ public class PlanChatGenerateService {
         agent.setRole(PlanChatMessage.ROLE_AGENT);
         agent.setContent(StageTexts.DEADLINE_EXPIRED_ON_GENERATE);
         agent.setStage(ChatStage.DEADLINE.name());
+        messageMapper.insert(agent);
+    }
+
+    /** overall 为 null（跳过/不确定）→ 系统默认 ZERO；不是用户自评 */
+    static String resolveBaseLevel(Map<String, Object> slots) {
+        String level = ChatSlotCodec.baseLevel(slots);
+        return level == null || level.isBlank() ? "ZERO" : level;
+    }
+
+    /** 投影不一致：回跳 SUBJECT_CONFIRM，提示用户重新确认科目 */
+    private void backToSubjects(PlanChatSession session, Map<String, Object> slots) {
+        ChatSlotCodec.setReturnSummary(slots, false);
+        int rows = sessionMapper.casUpdate(
+                session.getId(),
+                session.getVersion(),
+                ChatStage.SUBJECT_CONFIRM.name(),
+                ChatSlotCodec.toJson(slots),
+                session.getPlanId(),
+                PlanChatSession.STATUS_OPEN,
+                session.getDegraded(),
+                session.getDegradeStreak(),
+                session.getMsgCount());
+        if (rows == 0) {
+            throw new ChatApiException(409, "会话已更新，请重新提交");
+        }
+        PlanChatMessage agent = new PlanChatMessage();
+        agent.setSessionId(session.getId());
+        agent.setRole(PlanChatMessage.ROLE_AGENT);
+        agent.setContent(StageTexts.EXAM_PROJECTION_STALE);
+        agent.setStage(ChatStage.SUBJECT_CONFIRM.name());
         messageMapper.insert(agent);
     }
 }

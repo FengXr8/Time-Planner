@@ -5,11 +5,14 @@ import com.timeplanner.plan.chat.dto.ChatView;
 import com.timeplanner.plan.chat.stage.ChatStage;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 阶段 → 结构化控件（与前端 chatText.js 的 FALLBACK_VIEW 同构）
- * 后端下发 view 后，前端不再走兜底；唯一闭集：CHIPS/CHOICE_LIST/SUBJECT_EDITOR/DATE_PICKER/NUMBER/TEXTAREA/SUMMARY/NONE
+ * control 闭集扩展：GOAL_TYPE_CHOICE / GOAL_TYPE_SUGGEST / EXAM_PROFILE_INPUT / EXAM_PROFILE_CONFIRM
  */
 public final class ChatViews {
 
@@ -18,32 +21,36 @@ public final class ChatViews {
 
     public static final int TEXT_MAX = 2000;
 
+    /** 四类目标大类（用户点选即权威输入） */
     public static final List<ChatOption> GOAL_TYPE_OPTIONS = List.of(
-            ChatOption.goal("升学考试", "EXAM", "考研 / 保研 / 专升本"),
-            ChatOption.goal("考公 / 考编", "EXAM", "公务员 / 事业单位 / 选调"),
-            ChatOption.goal("四六级 / 语言考试", "EXAM", "四六级 / 雅思 / 托福"),
-            ChatOption.goal("资格证书", "SKILL", "教资 / 执医 / 技能认证"),
-            ChatOption.goal("其他学习目标", "SKILL", "技能练习 / 自我提升"));
+            ChatOption.of("POSTGRAD", "考研", "目标院校 / 专业 + 初试科目"),
+            ChatOption.of("CIVIL", "考公", "国考 / 省考 / 选调"),
+            ChatOption.of("CERT", "资格证书", "教资 / 四六级 / 普通话 / 计算机二级 / 法考"),
+            ChatOption.of("OTHER", "其他学习目标", "技能练习 / 自我提升"));
 
     public static final List<ChatOption> BASE_LEVEL_OPTIONS = List.of(
             ChatOption.of("ZERO", "零基础", "从未系统学过，需要从概念讲起"),
             ChatOption.of("BASIC", "入门基础", "了解大框架，题目做得不多"),
             ChatOption.of("INTERMEDIATE", "中等水平", "基础题稳定，难题不稳"),
-            ChatOption.of("ADVANCED", "扎实进阶", "主要补薄弱环节与提速"));
+            ChatOption.of("ADVANCED", "扎实进阶", "主要补薄弱环节与提速"),
+            ChatOption.of("UNKNOWN", "不确定 / 跳过", "先不填，系统从基础内容开始安排"));
 
     private static final List<String> QUICK_HOURS = List.of("8", "14", "21");
 
     public static ChatView of(ChatStage stage) {
+        return of(stage, Map.of(), null);
+    }
+
+    public static ChatView of(ChatStage stage, Map<String, Object> slots, String examProfileJson) {
         if (stage == null) {
             return ChatView.none();
         }
         return switch (stage) {
-            case IDLE, GOAL_TYPE -> withPlaceholder(
-                    ChatView.chips(GOAL_TYPE_OPTIONS),
-                    "也可以直接输入，如「考研，华南师范大学学科教学数学」", TEXT_MAX);
+            case IDLE, GOAL_TYPE -> goalTypeView(slots);
             case GOAL_DETAIL -> withPlaceholder(ChatView.none(),
                     "例如：想考华南师范大学的学科教学（数学），希望一次上岸", TEXT_MAX);
             case SUBJECT_INFER -> ChatView.none();
+            case EXAM_PROFILE -> examProfileView(slots, examProfileJson);
             case SUBJECT_CONFIRM -> withPlaceholder(ChatView.subjectEditor(),
                     "也可以直接输入要增删的科目", TEXT_MAX);
             case DEADLINE -> withPlaceholder(ChatView.datePicker(),
@@ -61,6 +68,84 @@ public final class ChatViews {
                     "需要改哪一项，也可以直接说", TEXT_MAX);
             case GENERATING -> ChatView.none();
         };
+    }
+
+    /** 四卡片 / LLM 候选卡 */
+    private static ChatView goalTypeView(Map<String, Object> slots) {
+        List<Map<String, Object>> suggest = ChatSlotCodec.goalSuggest(slots);
+        if (!suggest.isEmpty()) {
+            List<ChatOption> options = new ArrayList<>();
+            for (Map<String, Object> item : suggest) {
+                double confidence = item.get("confidence") instanceof Number n ? n.doubleValue() : 0;
+                String label = String.valueOf(item.getOrDefault("label", ""));
+                options.add(ChatOption.of(String.valueOf(item.get("goalType")),
+                        label + "（" + Math.round(confidence * 100) + "%）",
+                        String.valueOf(item.getOrDefault("reason", ""))));
+            }
+            ChatView view = ChatView.chips(options);
+            view.setControl("GOAL_TYPE_SUGGEST");
+            return withPlaceholder(view, "也可以直接输入你的目标", TEXT_MAX);
+        }
+        ChatView view = ChatView.chips(GOAL_TYPE_OPTIONS);
+        view.setControl("GOAL_TYPE_CHOICE");
+        return withPlaceholder(view, "也可以直接输入，如「考研，华南师范大学学科教学数学」", TEXT_MAX);
+    }
+
+    /** EXAM_PROFILE：字段未齐 → 输入卡；科目未填 → 科目输入；都有 → 确认卡 */
+    @SuppressWarnings("unchecked")
+    private static ChatView examProfileView(Map<String, Object> slots, String examProfileJson) {
+        Map<String, Object> payload = ChatSlotCodec.examView(slots);
+        ChatView view = new ChatView();
+        if (payload == null) {
+            view.setControl("EXAM_PROFILE_INPUT");
+            view.setPayload(new LinkedHashMap<>());
+            return view;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(payload);
+
+        List<Map<String, Object>> fields = copy.get("fields") instanceof List<?> list
+                ? (List<Map<String, Object>>) list : List.of();
+        boolean fieldsIncomplete = fields.stream().anyMatch(item -> {
+            Object value = item.get("value");
+            return value == null || String.valueOf(value).isBlank();
+        });
+
+        List<Map<String, Object>> subjects = subjectsOf(examProfileJson);
+        if (fieldsIncomplete) {
+            copy.put("mode", "FIELDS");
+            view.setControl("EXAM_PROFILE_INPUT");
+        } else if (subjects.isEmpty()) {
+            copy.put("mode", "SUBJECTS");
+            view.setControl("EXAM_PROFILE_INPUT");
+        } else {
+            copy.put("mode", "CONFIRM");
+            copy.put("subjects", subjects);
+            view.setControl("EXAM_PROFILE_CONFIRM");
+        }
+        view.setPayload(copy);
+        return withPlaceholder(view, "补充考试信息，或输入科目", TEXT_MAX);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> subjectsOf(String examProfileJson) {
+        if (examProfileJson == null || examProfileJson.isBlank()) {
+            return List.of();
+        }
+        Map<String, Object> profile = ChatJson.readMap(examProfileJson);
+        if (profile == null || !(profile.get("subjects") instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> map) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("name", map.get("name"));
+                one.put("accepted", map.get("accepted"));
+                one.put("sourceStatus", map.get("sourceStatus"));
+                out.add(one);
+            }
+        }
+        return out;
     }
 
     private static ChatView withPlaceholder(ChatView view, String placeholder, int maxLength) {

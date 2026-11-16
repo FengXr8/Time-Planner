@@ -20,7 +20,9 @@ public final class PlanChatStateMachine {
         FORWARD.put(ChatStage.IDLE, EnumSet.of(ChatStage.GOAL_TYPE));
         // 用户在第一步就说了完整目标（"考研，华南师大数学"）时允许直接进科目确认
         FORWARD.put(ChatStage.GOAL_TYPE, EnumSet.of(ChatStage.GOAL_DETAIL, ChatStage.SUBJECT_CONFIRM));
-        FORWARD.put(ChatStage.GOAL_DETAIL, EnumSet.of(ChatStage.SUBJECT_INFER, ChatStage.SUBJECT_CONFIRM));
+        FORWARD.put(ChatStage.GOAL_DETAIL,
+                EnumSet.of(ChatStage.EXAM_PROFILE, ChatStage.SUBJECT_INFER, ChatStage.SUBJECT_CONFIRM));
+        FORWARD.put(ChatStage.EXAM_PROFILE, EnumSet.of(ChatStage.SUBJECT_CONFIRM));
         FORWARD.put(ChatStage.SUBJECT_INFER, EnumSet.of(ChatStage.SUBJECT_CONFIRM));
         FORWARD.put(ChatStage.SUBJECT_CONFIRM, EnumSet.of(ChatStage.DEADLINE));
         FORWARD.put(ChatStage.DEADLINE, EnumSet.of(ChatStage.HABIT));

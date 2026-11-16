@@ -35,6 +35,9 @@ public class Turn {
     /** GOTO_SLOT 触发的跳转不能被"改完回摘要"规则再次弹回摘要 */
     private boolean jumpSuppressed;
 
+    /** exam_profile_json 的当前值；处理器可改写，ChatCommitService 统一提交 */
+    private String examProfileJson;
+
     public Turn(PlanChatSession session, Map<String, Object> slots, String text,
                 boolean llmAllowed, LocalDate today) {
         this.session = session;
@@ -43,6 +46,7 @@ public class Turn {
         this.llmAllowed = llmAllowed;
         this.today = today;
         this.stage = ChatStage.from(session.getStage());
+        this.examProfileJson = session.getExamProfileJson();
         this.degradeStreak = session.getDegradeStreak() == null ? 0 : session.getDegradeStreak();
         this.degraded = session.getDegraded() == null ? 0 : session.getDegraded();
     }
@@ -126,6 +130,14 @@ public class Turn {
 
     public void suppressJump() {
         this.jumpSuppressed = true;
+    }
+
+    public String examProfileJson() {
+        return examProfileJson;
+    }
+
+    public void setExamProfileJson(String examProfileJson) {
+        this.examProfileJson = examProfileJson;
     }
 
     /** LLM 调用结果登记：只认"成功/失败"，不区分第几次尝试 */

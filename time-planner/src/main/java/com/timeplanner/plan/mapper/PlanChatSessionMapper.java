@@ -44,10 +44,51 @@ public interface PlanChatSessionMapper extends BaseMapper<PlanChatSession> {
                   @Param("degradeStreak") Integer degradeStreak,
                   @Param("msgCount") Integer msgCount);
 
+    /**
+     * 带 exam_profile_json 的乐观锁提交：对话轮次用这一个。
+     * close/generate 仍走原 casUpdate —— UPDATE 不列该列，档案保持不变。
+     */
+    @Update("""
+            UPDATE plan_chat_session
+               SET stage = #{stage},
+                   slots = #{slots},
+                   exam_profile_json = #{examProfileJson},
+                   plan_id = #{planId},
+                   status = #{status},
+                   degraded = #{degraded},
+                   degrade_streak = #{degradeStreak},
+                   msg_count = #{msgCount},
+                   version = version + 1
+             WHERE id = #{id} AND version = #{version}
+            """)
+    int casUpdateWithProfile(@Param("id") Long id,
+                             @Param("version") Integer version,
+                             @Param("stage") String stage,
+                             @Param("slots") String slots,
+                             @Param("examProfileJson") String examProfileJson,
+                             @Param("planId") Long planId,
+                             @Param("status") String status,
+                             @Param("degraded") Integer degraded,
+                             @Param("degradeStreak") Integer degradeStreak,
+                             @Param("msgCount") Integer msgCount);
+
     /** 同用户未结束（收集中）会话数：上限 3 */
     @Select("SELECT COUNT(*) FROM plan_chat_session WHERE user_id = #{userId} AND status = 'OPEN'")
     int countOpen(@Param("userId") Long userId);
 
     @Select("SELECT * FROM plan_chat_session WHERE user_id = #{userId} AND status = 'OPEN' ORDER BY updated_at DESC")
     List<PlanChatSession> selectOpen(@Param("userId") Long userId);
+
+    /**
+     * 计划生成终态后自动关闭关联会话：只把仍在 GENERATING 的会话置 CLOSED。
+     * close/generate 入口的 casUpdate 已处理 OPEN→GENERATING 等常规流转，
+     * 本方法用于异步生成完成的回调闭环（前端 localStorage 不会再脏）。
+     */
+    @Update("""
+            UPDATE plan_chat_session
+               SET status = 'CLOSED', version = version + 1
+             WHERE id = #{sessionId}
+               AND status = 'GENERATING'
+            """)
+    int closeGenerating(@Param("sessionId") Long sessionId);
 }

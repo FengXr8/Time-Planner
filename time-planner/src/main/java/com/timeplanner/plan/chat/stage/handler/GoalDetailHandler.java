@@ -1,9 +1,12 @@
 package com.timeplanner.plan.chat.stage.handler;
 
 import com.timeplanner.plan.chat.ChatSlotCodec;
+import com.timeplanner.plan.chat.dto.ExamProfile;
+import com.timeplanner.plan.chat.enums.GoalType;
 import com.timeplanner.plan.chat.llm.ChatLlmService;
 import com.timeplanner.plan.chat.llm.GoalDetailExtraction;
-import com.timeplanner.plan.chat.llm.SubjectsInference;
+import com.timeplanner.plan.chat.service.ExamProfileService;
+import com.timeplanner.plan.chat.service.ExamTypeService;
 import com.timeplanner.plan.chat.stage.ChatStage;
 import com.timeplanner.plan.chat.stage.StageHandler;
 import com.timeplanner.plan.chat.stage.StageTexts;
@@ -13,7 +16,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * GOAL_DETAIL：参与点② 抽取目标详情 + 参与点① 推断科目
+ * GOAL_DETAIL：抽取目标详情 + 标题；考试类分流到 EXAM_PROFILE，技能类走 inferSubjects。
  *
  * 降级：LLM 失败 → 用原文当详情、科目留空请用户手填（会话不中断）；
  *      llm-enabled=false（离线/rule 自测）→ 用规则科目初稿，保证无网络也能走完全流程。
@@ -22,9 +25,15 @@ import java.util.List;
 public class GoalDetailHandler implements StageHandler {
 
     private final ChatLlmService llm;
+    private final ExamTypeService examTypes;
+    private final ExamProfileService profiles;
 
-    public GoalDetailHandler(ChatLlmService llm) {
+    public GoalDetailHandler(ChatLlmService llm,
+                             ExamTypeService examTypes,
+                             ExamProfileService profiles) {
         this.llm = llm;
+        this.examTypes = examTypes;
+        this.profiles = profiles;
     }
 
     @Override
@@ -43,7 +52,7 @@ public class GoalDetailHandler implements StageHandler {
         String detail = text;
         String titleSuggestion = null;
         if (turn.llmAllowed()) {
-            GoalDetailExtraction r = llm.extractGoalDetail(turn.userId(), ChatSlotCodec.goalType(turn.slots()), text);
+            GoalDetailExtraction r = llm.extractGoalDetailV2(turn.userId(), ChatSlotCodec.goalType(turn.slots()), text);
             turn.markLlm(r != null);
             if (r != null) {
                 if (r.needClarify() && isBlank(r.goalDetail())) {
@@ -72,6 +81,24 @@ public class GoalDetailHandler implements StageHandler {
             return;
         }
 
+        String goalType = ChatSlotCodec.goalType(turn.slots());
+        GoalType type = GoalType.parseOrNull(goalType);
+        if (type != null && type.isExamBranch()) {
+            // 考试类：学科目交给 EXAM_PROFILE；这里先初始化字段视图，避免首帧空白
+            String examCode = examTypes.resolveExamCode(
+                    type.code(), detail + " " + ChatSlotCodec.title(turn.slots()));
+            ExamTypeService.ExamTypeConfig config = examTypes.get(examCode);
+            if (config != null) {
+                ExamProfile profile = profiles.read(turn.examProfileJson(), type.code());
+                profile.getFields().putIfAbsent("examCode", config.examCode());
+                turn.setExamProfileJson(profiles.write(profile));
+                ChatSlotCodec.putExamView(turn.slots(), ExamTypeService.viewPayload(
+                        config, profile.getFields(), examTypes.subjectSuggestion(config, profile.getFields())));
+            }
+            turn.stage(ChatStage.EXAM_PROFILE);
+            turn.say(StageTexts.examProfileAskInitial(type.label()));
+            return;
+        }
         inferSubjects(turn, detail);
     }
 
@@ -82,7 +109,7 @@ public class GoalDetailHandler implements StageHandler {
         List<String> subjects = null;
         boolean llmOk = false;
         if (turn.llmAllowed()) {
-            SubjectsInference si = llm.inferSubjects(turn.userId(), goalType, title, detail);
+            var si = llm.inferSubjects(turn.userId(), goalType, title, detail);
             turn.markLlm(si != null);
             if (si != null) {
                 subjects = si.subjects();

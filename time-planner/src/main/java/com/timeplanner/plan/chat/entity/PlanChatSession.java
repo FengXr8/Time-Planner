@@ -35,6 +35,9 @@ public class PlanChatSession {
     /** JSON：业务槽位 + _v / _pendingConfirm / _returnSummary */
     private String slots;
 
+    /** JSON：EXAM_PROFILE 收集结果（字段 + 科目接纳状态） */
+    private String examProfileJson;
+
     private Long planId;
 
     private String status;

@@ -5,6 +5,7 @@ import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.generator.PlanGenerator;
 import com.timeplanner.plan.generator.RulePlanGenerator;
+import com.timeplanner.plan.mapper.PlanChatSessionMapper;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,7 @@ public class PlanGenerateService {
     private static final Logger log = LoggerFactory.getLogger(PlanGenerateService.class);
 
     private final StudyPlanMapper studyPlanMapper;
+    private final PlanChatSessionMapper chatSessionMapper;
     private final PlanGenerator planGenerator;          // 主生成器（LLM @Primary 或 RULE）
     private final RulePlanGenerator rulePlanGenerator;  // L3 兜底
     private final PlanRuleValidator validator;
@@ -34,12 +36,15 @@ public class PlanGenerateService {
     private final int parseRetry;
     private final TransactionTemplate transactionTemplate;
 
-    public PlanGenerateService(StudyPlanMapper studyPlanMapper, PlanGenerator planGenerator,
+    public PlanGenerateService(StudyPlanMapper studyPlanMapper,
+                               PlanChatSessionMapper chatSessionMapper,
+                               PlanGenerator planGenerator,
                                RulePlanGenerator rulePlanGenerator, PlanRuleValidator validator,
                                PlanTreeService treeService, LlmCallLogService logService,
                                PlatformTransactionManager transactionManager,
                                @Value("${timeplanner.plan.parse-retry:2}") int parseRetry) {
         this.studyPlanMapper = studyPlanMapper;
+        this.chatSessionMapper = chatSessionMapper;
         this.planGenerator = planGenerator;
         this.rulePlanGenerator = rulePlanGenerator;
         this.validator = validator;
@@ -97,9 +102,27 @@ public class PlanGenerateService {
             }
             log.info("[PlanGenerate] planId={} 生成完成 generator={} 修正{}项 警告{}项",
                     planId, generatorTag, vr.corrections().size(), vr.warnings().size());
+            closeChatSession(plan);
         } catch (Exception e) {
             log.error("[PlanGenerate] planId={} 生成异常，置为 FAILED", planId, e);
             markFailed(planId);
+            StudyPlan failedPlan = studyPlanMapper.selectById(planId);
+            if (failedPlan != null) closeChatSession(failedPlan);
+        }
+    }
+
+    /**
+     * 计划到终态（DRAFT/FAILED）后自动关闭关联对话会话。
+     * 让前端 localStorage 恢复会话时自动跳过，避免下次进来就卡在 GENERATING。
+     */
+    private void closeChatSession(StudyPlan plan) {
+        Long sessionId = plan.getChatSessionId();
+        if (sessionId == null) return;
+        int rows = chatSessionMapper.closeGenerating(sessionId);
+        if (rows == 1) {
+            log.info("[PlanGenerate] planId={} chatSessionId={} 自动关闭", plan.getId(), sessionId);
+        } else if (rows > 0) {
+            // 0 行 = 已被 close 或从未 GENERATING（竞态），不告警
         }
     }
 

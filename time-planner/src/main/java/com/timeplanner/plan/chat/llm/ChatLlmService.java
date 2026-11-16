@@ -40,6 +40,8 @@ public class ChatLlmService {
 
     public static final String CODE_SUBJECT_INFER = "CHAT_SUBJECT_INFER";
     public static final String CODE_GOAL_DETAIL = "CHAT_GOAL_DETAIL";
+    public static final String CODE_GOAL_TYPE_SUGGEST = "CHAT_GOAL_TYPE_SUGGEST";
+    public static final String CODE_GOAL_DETAIL_V2 = "CHAT_GOAL_DETAIL_V2";
     public static final String CODE_HOURS = "CHAT_HOURS_EXTRACT";
 
     public static final String SCENE_INFER = "CHAT_INFER";
@@ -133,6 +135,26 @@ public class ChatLlmService {
             }
         }
         return new HoursExtraction(amount, node.path("unit").asText("WEEK"),
+                node.path("needClarify").asBoolean(false),
+                node.path("clarification").asText(""));
+    }
+
+    /** 给 GoalTypeSuggestService 用的通用模板调用；失败返回 null（降级不抛异常） */
+    public JsonNode callTemplate(String code, String scene, Long userId, Map<String, String> vars) {
+        return call(code, scene, userId, vars);
+    }
+
+    /** 目标详情抽取 V2：只抽详情 + 标题，不推断科目 */
+    public GoalDetailExtraction extractGoalDetailV2(Long userId, String goalType, String text) {
+        JsonNode node = call(CODE_GOAL_DETAIL_V2, SCENE_EXTRACT, userId, Map.of(
+                "goalType", nvl(goalType),
+                "userText", nvl(text)));
+        if (node == null) {
+            return null;
+        }
+        return new GoalDetailExtraction(
+                node.path("goalDetail").asText(""),
+                node.path("titleSuggestion").asText(""),
                 node.path("needClarify").asBoolean(false),
                 node.path("clarification").asText(""));
     }

@@ -56,6 +56,7 @@ class ChatSessionConcurrencyTest {
     private PlanChatMessageMapper messageMapper;
     private StudyPlanMapper planMapper;
     private ChatCommitService commitService;
+    private ChatConfirmOps confirmOps;
     private PlanChatGenerateService generateTx;
     private PlanGenerateService planGenerateService;
     private ChatLlmService llm;
@@ -66,6 +67,7 @@ class ChatSessionConcurrencyTest {
         messageMapper = mock(PlanChatMessageMapper.class);
         planMapper = mock(StudyPlanMapper.class);
         commitService = mock(ChatCommitService.class);
+        confirmOps = mock(ChatConfirmOps.class);
         generateTx = mock(PlanChatGenerateService.class);
         planGenerateService = mock(PlanGenerateService.class);
         llm = mock(ChatLlmService.class);
@@ -88,7 +90,7 @@ class ChatSessionConcurrencyTest {
                 turn.say("下一步");
             }
         };
-        return new PlanChatService(sessionMapper, messageMapper, planMapper, commitService,
+        return new PlanChatService(sessionMapper, messageMapper, planMapper, commitService, confirmOps,
                 generateTx, planGenerateService, new StageHandlerRegistry(List.of(stub)), llm, 30, 3);
     }
 

@@ -36,11 +36,12 @@ public class ChatCommitService {
                        String clientMsgId, boolean increaseMsgCount) {
         int msgCount = (current.getMsgCount() == null ? 0 : current.getMsgCount()) + (increaseMsgCount ? 1 : 0);
 
-        int rows = sessionMapper.casUpdate(
+        int rows = sessionMapper.casUpdateWithProfile(
                 current.getId(),
                 current.getVersion(),
                 turn.stage().name(),
                 ChatSlotCodec.toJson(turn.slots()),
+                turn.examProfileJson(),
                 current.getPlanId(),
                 current.getStatus(),
                 turn.degraded(),

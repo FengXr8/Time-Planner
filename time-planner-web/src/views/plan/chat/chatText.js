@@ -46,21 +46,21 @@ export const BASE_LEVEL_TEXT = {
   ADVANCED: '扎实进阶'
 }
 
-/** 目标 chip：槽位只有 EXAM/SKILL，按 §6-D2 由前端映射并回传 label */
+/** 目标大类：四类（后端下发 GOAL_TYPE_CHOICE 时优先用后端 options；这里是兜底） */
 export const GOAL_TYPE_OPTIONS = [
-  { label: '升学考试', goalType: 'EXAM', hint: '考研 / 保研 / 专升本' },
-  { label: '考公 / 考编', goalType: 'EXAM', hint: '公务员 / 事业单位 / 选调' },
-  { label: '四六级 / 语言考试', goalType: 'EXAM', hint: '四六级 / 雅思 / 托福' },
-  { label: '资格证书', goalType: 'SKILL', hint: '教资 / 执医 / 技能认证' },
-  { label: '其他学习目标', goalType: 'SKILL', hint: '技能练习 / 自我提升' }
+  { label: '考研',     goalType: 'POSTGRAD', hint: '目标院校 / 专业 + 初试科目' },
+  { label: '考公',     goalType: 'CIVIL',    hint: '国考 / 省考 / 选调' },
+  { label: '资格证书', goalType: 'CERT',     hint: '教资 / 四六级 / 普通话 / 计算机二级 / 法考' },
+  { label: '其他学习目标', goalType: 'OTHER', hint: '技能练习 / 自我提升' }
 ]
 
-/** stage → 步骤号（1..7），原型 7 步与后端 10 阶段按 §5.2 合并 */
+/** stage → 步骤号（1..7），原型 7 步与后端 10+ 阶段合并 */
 export const STAGE_TO_STEP = {
   IDLE: 1,
   GOAL_TYPE: 1,
   GOAL_DETAIL: 2,
   SUBJECT_INFER: 3,
+  EXAM_PROFILE: 3,
   SUBJECT_CONFIRM: 3,
   DEADLINE: 4,
   HABIT: 4,
@@ -111,8 +111,7 @@ export function progressPercent(stage, slots) {
 /** 右栏槽位面板 6 行（顺序与原型一致） */
 export function slotRows(slots = {}) {
   const s = slots || {}
-  const goalTypeText = s.goalTypeLabel
-    || (s.goalType ? (s.goalType === 'EXAM' ? '升学考试' : '技能学习') : '')
+  const goalTypeText = s.goalTypeLabel || ''
   return [
     { key: 'title', label: '计划名称', value: s.title || '', empty: '待生成' },
     { key: 'goalType', label: '目标类型', value: goalTypeText, empty: '待选择' },
@@ -124,19 +123,20 @@ export function slotRows(slots = {}) {
     },
     { key: 'deadline', label: '考试日期', value: s.deadline ? formatDeadline(s.deadline) : '', empty: '待填写' },
     { key: 'weeklyHours', label: '每周投入', value: Number(s.weeklyHours) > 0 ? `${s.weeklyHours} 小时/周` : '', empty: '待填写' },
-    { key: 'baseLevel', label: '基础水平', value: BASE_LEVEL_TEXT[s.baseLevel] || '', empty: '待填写' }
+    { key: 'baseLevel', label: '基础水平', value: BASE_LEVEL_TEXT[s.baseLevel] || '', empty: s.baseLevelSkipped ? '已跳过' : '待填写' }
   ]
 }
 
 /**
- * 服务端未下发 view 时的兜底控件（§3.3）。
- * 与后端的 control 闭集保持一致：CHIPS / CHOICE_LIST / SUBJECT_EDITOR / DATE_PICKER / NUMBER / TEXTAREA / SUMMARY / NONE
+ * 服务端未下发 view 时的兜底控件。
+ * 与后端的 control 闭集保持一致。
  */
 export const FALLBACK_VIEW = {
-  IDLE: { control: 'CHIPS', multi: false, options: GOAL_TYPE_OPTIONS },
-  GOAL_TYPE: { control: 'CHIPS', multi: false, options: GOAL_TYPE_OPTIONS },
+  IDLE: { control: 'GOAL_TYPE_CHOICE', multi: false, options: GOAL_TYPE_OPTIONS },
+  GOAL_TYPE: { control: 'GOAL_TYPE_CHOICE', multi: false, options: GOAL_TYPE_OPTIONS },
   GOAL_DETAIL: { control: 'NONE' },
   SUBJECT_INFER: { control: 'NONE', busy: true },
+  EXAM_PROFILE: { control: 'EXAM_PROFILE_INPUT' },
   SUBJECT_CONFIRM: { control: 'SUBJECT_EDITOR' },
   DEADLINE: { control: 'DATE_PICKER' },
   HABIT: { control: 'NUMBER', unit: '小时/周', min: 0.5, max: 70, step: 0.5, options: [8, 14, 21] },
@@ -154,7 +154,11 @@ export const FALLBACK_VIEW = {
   GENERATING: { control: 'NONE' }
 }
 
-const CONTROL_SET = ['CHIPS', 'CHOICE_LIST', 'SUBJECT_EDITOR', 'DATE_PICKER', 'NUMBER', 'TEXTAREA', 'SUMMARY', 'NONE']
+const CONTROL_SET = [
+  'GOAL_TYPE_CHOICE', 'GOAL_TYPE_SUGGEST',
+  'EXAM_PROFILE_INPUT', 'EXAM_PROFILE_CONFIRM',
+  'CHIPS', 'CHOICE_LIST', 'SUBJECT_EDITOR', 'DATE_PICKER', 'NUMBER', 'TEXTAREA', 'SUMMARY', 'NONE'
+]
 
 /** 未知 control 一律降级为 NONE，避免后端加枚举时前端白屏 */
 export function normalizeView(view, stage) {
@@ -163,10 +167,19 @@ export function normalizeView(view, stage) {
   return view
 }
 
-/** 目标类型映射：优先用后端给的 goalType，否则按 label 归到 EXAM/SKILL */
+/** 目标类型映射：四类新值优先，兼容旧 EXAM/SKILL */
 export function resolveGoalType(option = {}) {
-  if (option.goalType === 'EXAM' || option.goalType === 'SKILL') return option.goalType
-  if (option.value === 'EXAM' || option.value === 'SKILL') return option.value
+  if (['POSTGRAD', 'CIVIL', 'CERT', 'OTHER'].includes(option.goalType)) return option.goalType
+  if (['POSTGRAD', 'CIVIL', 'CERT', 'OTHER'].includes(option.value)) return option.value
+  // 兼容旧值：把 EXAM/SKILL 按 label 细化
+  if (option.goalType === 'EXAM' || option.value === 'EXAM') {
+    const label = String(option.label || '')
+    if (/考研|硕士|保研/.test(label)) return 'POSTGRAD'
+    if (/考公|考编|公务员|选调/.test(label)) return 'CIVIL'
+    if (/教资|四六级|普通话|计算机二级|软考|法考|证书/.test(label)) return 'CERT'
+    return 'CERT'
+  }
+  if (option.goalType === 'SKILL' || option.value === 'SKILL') return 'OTHER'
   const label = String(option.label || '')
-  return /升学|考研|考公|考编|高考|专升本|保研|四六级|雅思|托福|语言考试/.test(label) ? 'EXAM' : 'SKILL'
+  return /考研|考公|升学|考试/.test(label) ? 'POSTGRAD' : 'OTHER'
 }

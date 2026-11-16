@@ -70,7 +70,22 @@
           :messages="snap.messages"
           :pending="sending"
           @retry="retrySend"
-        />
+        >
+          <!-- 交互控件内嵌在最后一条 agent 消息里：目标卡片、学段输入、科目确认 → 全部进对话流 -->
+          <template #interactive>
+            <StageControl
+              :view="snap.view"
+              :slots="snap.slots"
+              :stage="snap.stage"
+              :busy="busy"
+              :pending-confirm="snap.pendingConfirm"
+              :missing="missing"
+              @confirm="confirm"
+              @send="send"
+              @generate="generate"
+            />
+          </template>
+        </ChatMessageList>
 
         <!-- 生成态：对话历史保留在上方，下方换成生成卡，不新开页面 -->
         <ChatGeneratingCard
@@ -84,20 +99,7 @@
           @back="toList"
         />
 
-        <template v-else>
-          <StageControl
-            :view="snap.view"
-            :slots="snap.slots"
-            :stage="snap.stage"
-            :busy="busy"
-            :pending-confirm="snap.pendingConfirm"
-            :missing="missing"
-            @confirm="confirm"
-            @send="send"
-            @generate="generate"
-          />
-
-          <ChatComposer
+        <ChatComposer
             :mode="composer"
             :placeholder="placeholder"
             :max-length="maxLength"
@@ -107,7 +109,6 @@
             :example="example"
             @send="send"
           />
-        </template>
       </section>
 
       <aside class="chat-side">

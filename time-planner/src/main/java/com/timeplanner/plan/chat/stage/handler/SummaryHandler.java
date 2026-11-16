@@ -41,7 +41,7 @@ public class SummaryHandler implements StageHandler {
             }
         }
 
-        List<String> missing = ChatSlotCodec.validateRequiredSlots(turn.slots());
+        List<String> missing = ChatSlotCodec.validateRequiredSlots(turn.slots(), turn.examProfileJson());
         turn.say(StageTexts.summaryPrompt(ChatSlotCodec.missingText(missing)));
     }
 }

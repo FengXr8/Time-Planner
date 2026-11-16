@@ -126,11 +126,11 @@ class StageHandlerTest {
     void goalTypeMapping() {
         var exam = com.timeplanner.plan.chat.stage.handler.GoalTypeHandler.match("想考研上岸");
         assertNotNull(exam);
-        assertEquals("EXAM", exam.code());
+        assertEquals("POSTGRAD", exam.code());
 
         var skill = com.timeplanner.plan.chat.stage.handler.GoalTypeHandler.match("想练吉他");
         assertNotNull(skill);
-        assertEquals("SKILL", skill.code());
+        assertEquals("OTHER", skill.code());
 
         assertNull(com.timeplanner.plan.chat.stage.handler.GoalTypeHandler.match("你好"));
     }

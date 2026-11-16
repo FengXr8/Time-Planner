@@ -48,6 +48,7 @@ public class PlanChatService {
     private final PlanChatMessageMapper messageMapper;
     private final StudyPlanMapper planMapper;
     private final ChatCommitService commitService;
+    private final ChatConfirmOps confirmOps;
     private final PlanChatGenerateService generateService;
     private final PlanGenerateService planGenerateService;
     private final StageHandlerRegistry handlers;
@@ -59,6 +60,7 @@ public class PlanChatService {
                            PlanChatMessageMapper messageMapper,
                            StudyPlanMapper planMapper,
                            ChatCommitService commitService,
+                           ChatConfirmOps confirmOps,
                            PlanChatGenerateService generateService,
                            PlanGenerateService planGenerateService,
                            StageHandlerRegistry handlers,
@@ -69,6 +71,7 @@ public class PlanChatService {
         this.messageMapper = messageMapper;
         this.planMapper = planMapper;
         this.commitService = commitService;
+        this.confirmOps = confirmOps;
         this.generateService = generateService;
         this.planGenerateService = planGenerateService;
         this.handlers = handlers;
@@ -170,7 +173,7 @@ public class PlanChatService {
         ChatStage start = ChatStage.from(session.getStage());
         Turn turn = new Turn(session, slots, null, false, ChatDateParser.today());
 
-        ChatConfirmOps.apply(turn, req.getOpKind(), req.getPayload());
+        confirmOps.apply(turn, req.getOpKind(), req.getPayload());
         postProcess(turn, start);
         PlanChatStateMachine.assertTransit(start, turn.stage());
 
@@ -233,7 +236,7 @@ public class PlanChatService {
         }
         turn.stage(ChatStage.SUMMARY_CONFIRM);
         ChatSlotCodec.setReturnSummary(turn.slots(), false);
-        List<String> missing = ChatSlotCodec.validateRequiredSlots(turn.slots());
+        List<String> missing = ChatSlotCodec.validateRequiredSlots(turn.slots(), turn.examProfileJson());
         turn.say(StageTexts.summaryPrompt(ChatSlotCodec.missingText(missing)));
     }
 
@@ -251,7 +254,7 @@ public class PlanChatService {
         vo.setVersion(nvl(session.getVersion()));
         vo.setDegraded(nvl(session.getDegraded()));
         vo.setPendingConfirm(ChatSlotCodec.pending(slots));
-        vo.setView(ChatViews.of(ChatStage.from(session.getStage())));
+        vo.setView(ChatViews.of(ChatStage.from(session.getStage()), slots, session.getExamProfileJson()));
 
         StudyPlan plan = resolvePlanForView(session);
         vo.setPlanId(plan == null ? session.getPlanId() : plan.getId());

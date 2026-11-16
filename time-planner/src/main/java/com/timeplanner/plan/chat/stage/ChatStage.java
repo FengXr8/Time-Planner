@@ -12,6 +12,7 @@ public enum ChatStage {
     GOAL_TYPE,
     GOAL_DETAIL,
     SUBJECT_INFER,
+    EXAM_PROFILE,      // 新增：目标大类 → 具体考试 → 考试信息
     SUBJECT_CONFIRM,
     DEADLINE,
     HABIT,

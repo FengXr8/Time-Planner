@@ -1,36 +1,47 @@
 package com.timeplanner.plan.chat.stage.handler;
 
 import com.timeplanner.plan.chat.ChatSlotCodec;
+import com.timeplanner.plan.chat.service.GoalTypeSuggestService;
 import com.timeplanner.plan.chat.stage.ChatStage;
 import com.timeplanner.plan.chat.stage.StageHandler;
 import com.timeplanner.plan.chat.stage.StageTexts;
 import com.timeplanner.plan.chat.stage.Turn;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * GOAL_TYPE：确定性关键词规则（LLM 不参与）
- * 文本里已经带了完整目标（"考研，华南师大数学"）时，直接进入详情/科目流程，避免让用户重复描述。
+ * GOAL_TYPE：四类关键词规则 + 否定/并列升级 + 自由文本 fallback。
+ * 红线：
+ * 1. 关键词命中不直接落库，先给识别确认卡；
+ * 2. 否定句 / 并列多目标 → 不用规则裁决，升级 LLM 候选；
+ * 3. 用户点卡片（SET_GOAL_TYPE）才是权威输入。
  */
 @Component
 public class GoalTypeHandler implements StageHandler {
 
-    /** 关键词规则条目（public 供语义单测引用） */
     public record Rule(Pattern pattern, String code, String label) {
     }
 
     private static final List<Rule> RULES = List.of(
-            new Rule(Pattern.compile("考公|公务员|事业单位|选调"), "EXAM", "考公 / 考研"),
-            new Rule(Pattern.compile("考研|读研|升学|专升本|保研|高考|硕士"), "EXAM", "升学考试"),
-            new Rule(Pattern.compile("资格|证|教资|四六级|雅思|托福|CPA|法考|执医"), "SKILL", "资格证书"),
-            new Rule(Pattern.compile("技能|吉他|钢琴|编程|健身|写作|口语|摄影|绘画"), "SKILL", "其他学习目标"));
+            new Rule(Pattern.compile("考研|读研|保研|硕士|专升本|升学"), "POSTGRAD", "考研"),
+            new Rule(Pattern.compile("考公|公务员|事业单位|选调|国考|省考|考编"), "CIVIL", "考公"),
+            new Rule(Pattern.compile("教资|教师资格|四六级|普通话|计算机二级|软考|软件测评|法考|CPA|CFA"), "CERT", "资格证书"),
+            new Rule(Pattern.compile("技能|吉他|钢琴|编程|健身|写作|口语|摄影|绘画"), "OTHER", "其他学习目标")
+    );
 
-    private final GoalDetailHandler goalDetailHandler;
+    /** 命中关键词但句中出现否定词 → 规则不可信 */
+    private static final Pattern NEGATION = Pattern.compile("不|别|除了|放弃|不是");
 
-    public GoalTypeHandler(GoalDetailHandler goalDetailHandler) {
-        this.goalDetailHandler = goalDetailHandler;
+    private final GoalTypeSuggestService suggestService;
+
+    public GoalTypeHandler(GoalTypeSuggestService suggestService) {
+        this.suggestService = suggestService;
     }
 
     @Override
@@ -41,39 +52,74 @@ public class GoalTypeHandler implements StageHandler {
     @Override
     public void handle(Turn turn) {
         String text = turn.text() == null ? "" : turn.text().trim();
-        Rule hit = match(text);
-        if (hit == null) {
+        if (text.isEmpty()) {
             turn.say(StageTexts.GOAL_TYPE_RETRY);
             return;
         }
-        ChatSlotCodec.putGoalType(turn.slots(), hit.code(), hit.label());
 
-        if (turn.editing()) {
-            turn.stage(ChatStage.GOAL_DETAIL);
-            turn.say(StageTexts.goalTypeUpdated(hit.label()), hit.label());
+        List<Rule> hits = matches(text);
+        boolean negated = NEGATION.matcher(text).find();
+
+        // 纯肯定且只命中一类：给识别确认卡，不落库
+        if (hits.size() == 1 && !negated) {
+            Rule hit = hits.get(0);
+            ChatSlotCodec.setGoalSuggest(turn.slots(), List.of(ruleCandidate(hit)));
+            turn.say(StageTexts.goalTypeRecognized(hit.label()), hit.label());
             return;
         }
 
-        // 一句话里已经含目标详情（长度阈值很宽，宁可多走一步详情也不要吞掉用户信息）
-        if (text.length() >= 8) {
-            turn.stage(ChatStage.GOAL_DETAIL);
-            goalDetailHandler.handle(turn);
+        // 未命中 / 否定 / 并列：升级 LLM 候选（受轮次上限约束）
+        GoalTypeSuggestService.SuggestResult result = turn.llmAllowed()
+                ? suggestService.suggest(turn.userId(), text)
+                : new GoalTypeSuggestService.SuggestResult(List.of(), false);
+        if (result.attempted()) {
+            turn.markLlm(!result.candidates().isEmpty());
+        }
+        if (result.candidates().isEmpty()) {
+            ChatSlotCodec.clearGoalSuggest(turn.slots());
+            turn.say(StageTexts.GOAL_TYPE_RETRY);
             return;
         }
-
-        turn.stage(ChatStage.GOAL_DETAIL);
-        turn.say(StageTexts.goalTypeOk(hit.label()), hit.label());
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (GoalTypeSuggestService.Candidate candidate : result.candidates()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("goalType", candidate.goalType());
+            item.put("label", candidate.label());
+            item.put("confidence", candidate.confidence());
+            item.put("reason", candidate.reason());
+            candidates.add(item);
+        }
+        ChatSlotCodec.setGoalSuggest(turn.slots(), candidates);
+        turn.say(StageTexts.GOAL_TYPE_SUGGEST_HINT);
     }
 
+    /** 保留给单测：首个命中规则（不落库） */
     public static Rule match(String text) {
+        List<Rule> hits = matches(text);
+        return hits.isEmpty() ? null : hits.get(0);
+    }
+
+    /** 全部命中规则，按 code 去重（用于并列判断） */
+    public static List<Rule> matches(String text) {
+        List<Rule> hits = new ArrayList<>();
         if (text == null || text.isEmpty()) {
-            return null;
+            return hits;
         }
-        for (Rule r : RULES) {
-            if (r.pattern().matcher(text).find()) {
-                return r;
+        LinkedHashSet<String> codes = new LinkedHashSet<>();
+        for (Rule rule : RULES) {
+            if (rule.pattern().matcher(text).find() && codes.add(rule.code())) {
+                hits.add(rule);
             }
         }
-        return null;
+        return hits;
+    }
+
+    private static Map<String, Object> ruleCandidate(Rule rule) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("goalType", rule.code());
+        item.put("label", rule.label());
+        item.put("confidence", 1.0);
+        item.put("reason", "关键词命中");
+        return item;
     }
 }

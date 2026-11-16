@@ -1,8 +1,10 @@
 package com.timeplanner.plan.chat;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.timeplanner.plan.chat.dto.ChatPendingConfirm;
+import com.timeplanner.plan.chat.enums.GoalType;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -41,6 +43,12 @@ public final class ChatSlotCodec {
     public static final String BASE_LEVEL = "baseLevel";
     public static final String MATERIAL = "referenceMaterial";
 
+    public static final String BASE_LEVEL_SKIPPED = "baseLevelSkipped";
+    public static final String K_GOAL_SUGGEST = "_goalTypeSuggest";
+    public static final String K_EXAM_VIEW = "_examView";
+    /** 投影不一致的合成缺失项（不是真实槽位） */
+    public static final String EXAM_PROJECTION = "EXAM_PROJECTION";
+
     /** 生成必填六项（顺序即提示顺序） */
     public static final List<String> REQUIRED = List.of(
             GOAL_TYPE, TITLE, SUBJECTS, DEADLINE, WEEKLY_HOURS, BASE_LEVEL);
@@ -54,7 +62,9 @@ public final class ChatSlotCodec {
             WEEKLY_HOURS, "每周投入",
             BASE_LEVEL, "基础水平",
             GOAL_DETAIL, "目标详情",
-            MATERIAL, "教材目录");
+            MATERIAL, "教材目录",
+            BASE_LEVEL_SKIPPED, "基础水平（已跳过）",
+            EXAM_PROJECTION, "科目确认");
 
     public static final BigDecimal HOURS_MIN = new BigDecimal("0.5");
     public static final BigDecimal HOURS_MAX = new BigDecimal("70");
@@ -67,7 +77,8 @@ public final class ChatSlotCodec {
 
     private static final Set<String> ALLOWED = Set.of(
             GOAL_TYPE, GOAL_TYPE_LABEL, TITLE, GOAL_DETAIL, SUBJECTS, DEADLINE,
-            WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY);
+            WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY,
+            BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -111,9 +122,9 @@ public final class ChatSlotCodec {
             }
             switch (e.getKey()) {
                 case GOAL_TYPE -> {
-                    String s = String.valueOf(v).trim().toUpperCase();
-                    if ("EXAM".equals(s) || "SKILL".equals(s)) {
-                        slots.put(GOAL_TYPE, s);
+                    GoalType type = GoalType.parseOrNull(String.valueOf(v));
+                    if (type != null) {
+                        slots.put(GOAL_TYPE, type.code());
                     }
                 }
                 case GOAL_TYPE_LABEL -> putTrimmed(slots, GOAL_TYPE_LABEL, v, 20);
@@ -141,6 +152,22 @@ public final class ChatSlotCodec {
                     String s = String.valueOf(v).trim().toUpperCase();
                     if (baseLevelLabels().containsKey(s)) {
                         slots.put(BASE_LEVEL, s);
+                    }
+                }
+                case BASE_LEVEL_SKIPPED -> {
+                    if (Boolean.TRUE.equals(v) || "true".equalsIgnoreCase(String.valueOf(v))) {
+                        slots.put(BASE_LEVEL_SKIPPED, true);
+                    }
+                }
+                case K_GOAL_SUGGEST -> {
+                    List<Map<String, Object>> list = sanitizeGoalSuggest(v);
+                    if (!list.isEmpty()) {
+                        slots.put(K_GOAL_SUGGEST, list);
+                    }
+                }
+                case K_EXAM_VIEW -> {
+                    if (v instanceof Map<?, ?> map) {
+                        slots.put(K_EXAM_VIEW, map);
                     }
                 }
                 case MATERIAL -> putTrimmed(slots, MATERIAL, v, MATERIAL_MAX);
@@ -175,6 +202,8 @@ public final class ChatSlotCodec {
         Map<String, Object> out = new LinkedHashMap<>(slots);
         out.remove(K_RETURN_SUMMARY);
         out.remove(K_PENDING);
+        out.remove(K_GOAL_SUGGEST);
+        out.remove(K_EXAM_VIEW);
         return out;
     }
 
@@ -191,10 +220,11 @@ public final class ChatSlotCodec {
 
     public static String goalTypeLabel(Map<String, Object> slots) {
         String label = str(slots, GOAL_TYPE_LABEL);
-        if (label != null) {
+        if (label != null && !label.isBlank()) {
             return label;
         }
-        return "EXAM".equals(goalType(slots)) ? "升学考试" : "其他学习目标";
+        GoalType type = GoalType.parseOrNull(goalType(slots));
+        return type == null ? "其他学习目标" : type.label();
     }
 
     public static String title(Map<String, Object> slots) {
@@ -238,10 +268,9 @@ public final class ChatSlotCodec {
     /* ------------------------------ 写入 ------------------------------ */
 
     public static void putGoalType(Map<String, Object> slots, String code, String label) {
-        slots.put(GOAL_TYPE, "SKILL".equals(code) ? "SKILL" : "EXAM");
-        if (label != null && !label.isBlank()) {
-            slots.put(GOAL_TYPE_LABEL, cut(label, 20));
-        }
+        GoalType type = GoalType.parse(code);
+        slots.put(GOAL_TYPE, type.code());
+        slots.put(GOAL_TYPE_LABEL, cut(label == null || label.isBlank() ? type.label() : label, 20));
     }
 
     public static void putTitle(Map<String, Object> slots, String title) {
@@ -266,6 +295,10 @@ public final class ChatSlotCodec {
         return true;
     }
 
+    public static void clearSubjects(Map<String, Object> slots) {
+        slots.remove(SUBJECTS);
+    }
+
     public static void putDeadline(Map<String, Object> slots, LocalDate date) {
         slots.put(DEADLINE, date.toString());
     }
@@ -276,6 +309,16 @@ public final class ChatSlotCodec {
 
     public static void putBaseLevel(Map<String, Object> slots, String level) {
         slots.put(BASE_LEVEL, level);
+        slots.remove(BASE_LEVEL_SKIPPED);
+    }
+
+    public static void putBaseLevelSkipped(Map<String, Object> slots, boolean skipped) {
+        if (skipped) {
+            slots.remove(BASE_LEVEL);
+            slots.put(BASE_LEVEL_SKIPPED, true);
+        } else {
+            slots.remove(BASE_LEVEL_SKIPPED);
+        }
     }
 
     public static void putMaterial(Map<String, Object> slots, String text) {
@@ -302,17 +345,125 @@ public final class ChatSlotCodec {
         }
     }
 
+    public static void setGoalSuggest(Map<String, Object> slots, List<Map<String, Object>> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            slots.remove(K_GOAL_SUGGEST);
+            return;
+        }
+        slots.put(K_GOAL_SUGGEST, candidates);
+    }
+
+    public static void clearGoalSuggest(Map<String, Object> slots) {
+        slots.remove(K_GOAL_SUGGEST);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> goalSuggest(Map<String, Object> slots) {
+        Object raw = slots.get(K_GOAL_SUGGEST);
+        return raw instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+    }
+
+    public static void putExamView(Map<String, Object> slots, Map<String, Object> payload) {
+        slots.put(K_EXAM_VIEW, payload);
+    }
+
+    public static void clearExamView(Map<String, Object> slots) {
+        slots.remove(K_EXAM_VIEW);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> examView(Map<String, Object> slots) {
+        Object raw = slots.get(K_EXAM_VIEW);
+        return raw instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+    }
+
     /* ------------------------------ 统一必填校验 ------------------------------ */
 
     /** 缺失字段清单（顺序固定）；空列表 = 可生成 */
     public static List<String> validateRequiredSlots(Map<String, Object> slots) {
+        return validateRequiredSlots(slots, null);
+    }
+
+    /** 新增重载：带上 exam_profile_json 做投影一致性校验 */
+    public static List<String> validateRequiredSlots(Map<String, Object> slots, String examProfileJson) {
         List<String> missing = new ArrayList<>();
         for (String key : REQUIRED) {
+            if (BASE_LEVEL.equals(key) && Boolean.TRUE.equals(slots.get(BASE_LEVEL_SKIPPED))) {
+                continue;
+            }
             if (!hasSlot(slots, key)) {
                 missing.add(key);
             }
         }
+        if (projectionMismatch(slots, examProfileJson)) {
+            missing.add(EXAM_PROJECTION);
+        }
         return missing;
+    }
+
+    /** 已确认科目与投影不一致 → 拦截 */
+    private static boolean projectionMismatch(Map<String, Object> slots, String examProfileJson) {
+        List<String> accepted = acceptedNames(examProfileJson);
+        if (accepted.isEmpty()) {
+            return false;   // 还没确认过科目：不校验（旧会话/未进 EXAM_PROFILE 的会话不受影响）
+        }
+        return !accepted.equals(subjects(slots));
+    }
+
+    private static List<String> acceptedNames(String examProfileJson) {
+        if (examProfileJson == null || examProfileJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = MAPPER.readTree(examProfileJson);
+            JsonNode subjects = root.path("subjects");
+            List<String> names = new ArrayList<>();
+            if (subjects.isArray()) {
+                for (JsonNode item : subjects) {
+                    if (item.path("accepted").asBoolean(false)) {
+                        String name = item.path("name").asText("");
+                        if (!name.isBlank()) {
+                            names.add(name);
+                        }
+                    }
+                }
+            }
+            return names;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private static List<Map<String, Object>> sanitizeGoalSuggest(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                continue;
+            }
+            GoalType type = GoalType.parseOrNull(map.get("goalType") == null
+                    ? null : String.valueOf(map.get("goalType")));
+            if (type == null || !type.isNewChoice()) {
+                continue;
+            }
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("goalType", type.code());
+            Object labelRaw = map.get("label");
+            String labelVal = labelRaw == null ? type.label() : String.valueOf(labelRaw);
+            one.put("label", cut(labelVal, 20));
+            double confidence = map.get("confidence") instanceof Number n ? n.doubleValue() : 0;
+            one.put("confidence", Math.max(0, Math.min(1, confidence)));
+            Object reasonRaw = map.get("reason");
+            String reasonVal = reasonRaw == null ? "" : String.valueOf(reasonRaw);
+            one.put("reason", cut(reasonVal, 80));
+            out.add(one);
+            if (out.size() >= 3) {
+                break;
+            }
+        }
+        return out;
     }
 
     public static boolean hasSlot(Map<String, Object> slots, String key) {
