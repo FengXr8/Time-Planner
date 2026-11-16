@@ -5,11 +5,14 @@ time-planner-web/node_modules/
 
 # IDE / 编辑器
 .idea/
+.vscode/
 *.iml
 
 # 工具缓存
 .obsidian/
 .workbuddy/
+.trae/
+.trae-html-share-packages/
 
 # 日志与临时文件
 *.log
@@ -17,3 +20,7 @@ dev.err
 dev.out
 backend.out
 backend.err
+
+# 本地数据库备份与生成报告
+/backup_db_*.sql
+/time-planner-project-report/
