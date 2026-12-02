@@ -26,9 +26,9 @@ export const getStatsCategory = (start, end) =>
 export const getStatsDaily = (start, end) =>
   request.get('/stats/daily', { params: rangeParams(start, end) })
 
-/** 打卡完成率快照（柱状图） */
-export const getStatsCompletion = (start, end) =>
-  request.get('/stats/completion', { params: rangeParams(start, end) })
+/** 打卡完成率快照（柱状图；config 可透传 silentError 等可选项） */
+export const getStatsCompletion = (start, end, config = {}) =>
+  request.get('/stats/completion', { params: rangeParams(start, end), ...config })
 
 /** 计划 vs 实际投入（表格） */
 export const getStatsPlanActual = () => request.get('/stats/plan-actual')

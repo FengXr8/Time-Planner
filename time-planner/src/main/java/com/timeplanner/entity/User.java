@@ -17,6 +17,9 @@ public class User {
 
     private String username;
 
+    /** 邮箱（注册必填，登录可用邮箱代替用户名；历史用户为 NULL） */
+    private String email;
+
     /** BCrypt 哈希，永不返回给前端 */
     private String password;
 

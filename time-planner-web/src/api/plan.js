@@ -3,8 +3,8 @@ import request from '../utils/request'
 /** 创建计划：落 GENERATING 并触发异步生成，返回详情（含 id 供轮询） */
 export const createPlan = data => request.post('/plans', data)
 
-/** 我的计划列表 */
-export const listPlans = () => request.get('/plans')
+/** 我的计划列表（config 可透传 silentError 等可选项） */
+export const listPlans = (config = {}) => request.get('/plans', config)
 
 /** 计划详情（生成中 2s 轮询复用本接口） */
 export const getPlan = id => request.get(`/plans/${id}`)
@@ -21,7 +21,7 @@ export const getDispatchPreview = (id, startFrom = 'TOMORROW') =>
   request.get(`/plans/${id}/dispatch-preview`, { params: { startFrom } })
 
 /** 进度统计：完成率、已下发/已完成/延期/待排与首末日期 */
-export const getPlanProgress = id => request.get(`/plans/${id}/progress`)
+export const getPlanProgress = (id, config = {}) => request.get(`/plans/${id}/progress`, config)
 
 /** 暂停：CONFIRMED → PAUSED（明天及以后的清单项逻辑删除） */
 export const pausePlan = id => request.post(`/plans/${id}/pause`)

@@ -1,13 +1,13 @@
 import request from '../utils/request'
 
 /** 某日清单，date 格式 yyyy-MM-dd */
-export const listDailyTasks = date => request.get('/daily-tasks', { params: { date } })
+export const listDailyTasks = (date, config = {}) => request.get('/daily-tasks', { params: { date }, ...config })
 
 /** 当日完成率 + 当前连续天数 + 近 7 天历史 */
-export const getDailyStats = date => request.get('/daily-tasks/stats', { params: { date } })
+export const getDailyStats = (date, config = {}) => request.get('/daily-tasks/stats', { params: { date }, ...config })
 
 /** 打卡月历：当月任务明细（month 格式 yyyy-MM） */
-export const getDailyCalendar = month => request.get('/daily-tasks/calendar', { params: { month } })
+export const getDailyCalendar = (month, config = {}) => request.get('/daily-tasks/calendar', { params: { month }, ...config })
 
 /** 新增手工任务 */
 export const createDailyTask = data => request.post('/daily-tasks', data)

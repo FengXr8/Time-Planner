@@ -1,0 +1,174 @@
+/* ============================================================
+   拾光笔记 · 全局设计令牌与公共样式
+   所有模块页面共用：奶油米水彩纸底、18px 圆角卡片、糖果色、花瓣动画
+   ============================================================ */
+
+:root {
+  --sg-cream: #f7efe2;
+  --sg-card: rgba(255, 251, 244, 0.78);
+  --sg-card-solid: #fffbf4;
+  --sg-brown: #5b4636;
+  --sg-brown-2: #7a6555;
+  --sg-brown-3: #a3927f;
+  --sg-line: rgba(91, 70, 54, 0.1);
+
+  --sg-coral: #f3a7a3;
+  --sg-coral-deep: #e88d88;
+  --sg-sky: #a9cfe8;
+  --sg-sky-deep: #7fb3d6;
+  --sg-mint: #b9dfc8;
+  --sg-mint-deep: #8cc9a8;
+  --sg-tangerine: #f6c98c;
+  --sg-tangerine-deep: #e9ab55;
+  --sg-lavender: #cdbfe6;
+  --sg-peach: #f8cdbc;
+
+  --sg-radius: 18px;
+  --sg-font: 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --sg-font-round: 'YouYuan', '幼圆', 'Yuanti SC', 'Varela Round', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+}
+
+/* ---------- 奶油白半透明卡片，边缘水彩晕染 ---------- */
+.sg-card {
+  position: relative;
+  isolation: isolate;
+  background: var(--sg-card);
+  border-radius: var(--sg-radius);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 22px rgba(120, 90, 60, 0.08);
+}
+
+.sg-card::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  z-index: -1;
+  border-radius: calc(var(--sg-radius) + 3px);
+  background: linear-gradient(135deg, rgba(243, 167, 163, 0.22), rgba(169, 207, 232, 0.22) 45%, rgba(185, 223, 200, 0.22) 75%, rgba(246, 201, 140, 0.2));
+  filter: blur(7px);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.sg-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-family: var(--sg-font-round);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sg-brown);
+}
+
+.sg-card-title::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50% 50% 50% 4px;
+  background: var(--sg-coral);
+  transform: rotate(-20deg);
+}
+
+/* ---------- 通用按钮 ---------- */
+.sg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: var(--sg-radius);
+  font-family: var(--sg-font-round);
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  background: var(--sg-coral-deep);
+  box-shadow: 0 4px 12px rgba(232, 141, 136, 0.3);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.sg-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.sg-btn:active {
+  transform: translateY(0);
+}
+
+.sg-btn.mint {
+  background: var(--sg-mint-deep);
+  box-shadow: 0 4px 12px rgba(140, 201, 168, 0.3);
+}
+
+.sg-btn.ghost {
+  color: var(--sg-brown);
+  background: rgba(255, 251, 244, 0.7);
+  border: 1.5px solid rgba(91, 70, 54, 0.18);
+  box-shadow: none;
+}
+
+/* ---------- 空态 ---------- */
+.sg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 12px;
+  color: var(--sg-brown-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+.sg-empty svg {
+  width: 44px;
+  height: 44px;
+  opacity: 0.7;
+}
+
+/* ---------- 花瓣飘落 ---------- */
+.sg-petals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.petal {
+  position: absolute;
+  top: -4vh;
+  border-radius: 100% 0 100% 0;
+  opacity: 0;
+  animation: sg-petal-fall linear infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes sg-petal-fall {
+  0% {
+    transform: translate3d(0, -6vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.7;
+  }
+  50% {
+    transform: translate3d(3vw, 50vh, 0) rotate(180deg);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(-2vw, 106vh, 0) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .petal {
+    animation: none;
+    opacity: 0;
+  }
+}
