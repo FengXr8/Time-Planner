@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 每日任务视图
@@ -23,6 +24,9 @@ public class DailyTaskVO {
     private String status;
     private LocalDateTime completedAt;
     private Integer sortOrder;
+
+    /** 已拆分任务的分段列表（按 seq 升序）；未拆分为空列表 [] */
+    private List<DailyTaskSegmentVO> segments;
 
     /** 来源学习计划 ID（MANUAL 为 null） */
     private Long planId;

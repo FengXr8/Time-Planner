@@ -3,6 +3,7 @@ package com.timeplanner.plan.service;
 import com.timeplanner.plan.entity.StudyPlan;
 import com.timeplanner.plan.generator.PlanGenerator;
 import com.timeplanner.plan.generator.RulePlanGenerator;
+import com.timeplanner.plan.mapper.PlanChatSessionMapper;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,9 @@ class PlanGenerateServiceTest {
     private StudyPlanMapper studyPlanMapper;
 
     @Mock
+    private PlanChatSessionMapper planChatSessionMapper;
+
+    @Mock
     private PlanTreeService treeService;
 
     @Mock
@@ -53,7 +57,7 @@ class PlanGenerateServiceTest {
     }
 
     private PlanGenerateService service(PlanGenerator primary, RulePlanGenerator rule) {
-        return new PlanGenerateService(studyPlanMapper, primary, rule,
+        return new PlanGenerateService(studyPlanMapper, planChatSessionMapper, primary, rule,
                 new PlanRuleValidator(), treeService, logService, transactionManager, 2);
     }
 

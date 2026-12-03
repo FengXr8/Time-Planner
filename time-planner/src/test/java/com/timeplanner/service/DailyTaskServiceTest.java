@@ -6,9 +6,12 @@ import com.timeplanner.dto.DailyStatsVO;
 import com.timeplanner.dto.DailyTaskRequest;
 import com.timeplanner.dto.DailyTaskVO;
 import com.timeplanner.entity.DailyTask;
+import com.timeplanner.entity.DailyTaskSegment;
 import com.timeplanner.mapper.DailyTaskMapper;
+import com.timeplanner.mapper.DailyTaskSegmentMapper;
 import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.mapper.PlanTaskMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,15 +22,21 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -49,6 +58,9 @@ class DailyTaskServiceTest {
 
     @Mock
     private DailyTaskMapper dailyTaskMapper;
+
+    @Mock
+    private DailyTaskSegmentMapper segmentMapper;
 
     @Mock
     private CheckinStatService checkinStatService;
@@ -186,7 +198,9 @@ class DailyTaskServiceTest {
         verify(planTaskMapper).updateStatusByDailyTask(50L, PlanTask.STATUS_DISPENSED);
 
         service.changeStatus(USER_ID, 18L, DailyTask.STATUS_SKIPPED);
-        verify(planTaskMapper, times(2)).updateStatusByDailyTask(50L, PlanTask.STATUS_DISPENSED);
+        // SKIPPED 分支不再调 planTaskMapper（只调 DONE 一次、TODO 一次 DISPENSED）
+        verify(planTaskMapper, times(1)).updateStatusByDailyTask(50L, PlanTask.STATUS_DISPENSED);
+        verify(planTaskMapper, times(1)).updateStatusByDailyTask(50L, PlanTask.STATUS_DONE);
     }
 
     @Test
@@ -249,7 +263,284 @@ class DailyTaskServiceTest {
         assertThat(history.get(6)).isSameAs(todayStat);
     }
 
+    // ==============================================================
+    // 新版拆分（主任务 + daily_task_segment）
+    // ==============================================================
+
+    @Test
+    @DisplayName("拆分成功：插入 N 段，主任务 estMinutes 不变，返回带 segments 的 VO")
+    void splitInsertsSegmentsKeepsMainEst() {
+        DailyTask task = task(100L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(100L)).thenReturn(task);
+        when(segmentMapper.selectCount(any())).thenReturn(0L); // 尚未拆分
+        when(dailyTaskMapper.updateActiveStatus(anyLong(), anyLong(), any(), any())).thenReturn(1);
+
+        List<Integer> minutes = List.of(25, 35);
+        DailyTaskVO vo = service.split(USER_ID, 100L, minutes);
+
+        // 主任务 estMinutes 不变（不是旧版的 25）
+        assertThat(task.getEstMinutes()).isEqualTo(60);
+        // 插入了 2 段
+        ArgumentCaptor<DailyTaskSegment> segCaptor = ArgumentCaptor.forClass(DailyTaskSegment.class);
+        verify(segmentMapper, times(2)).insert(segCaptor.capture());
+        List<DailyTaskSegment> inserted = segCaptor.getAllValues();
+        assertThat(inserted).hasSize(2);
+        assertThat(inserted.get(0).getSeq()).isEqualTo(1);
+        assertThat(inserted.get(0).getEstMinutes()).isEqualTo(25);
+        assertThat(inserted.get(0).getStatus()).isEqualTo(DailyTaskSegment.STATUS_TODO);
+        assertThat(inserted.get(1).getSeq()).isEqualTo(2);
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("校验失败：合计不等于任务时长 → 1013")
+    void splitRejectsUnequalTotal() {
+        DailyTask task = task(101L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(101L)).thenReturn(task);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.split(USER_ID, 101L, List.of(20, 25)));
+        assertThat(ex.getCode()).isEqualTo(1013);
+        verify(segmentMapper, never()).insert(any(DailyTaskSegment.class));
+    }
+
+    @Test
+    @DisplayName("校验失败：段数 < 2 / 某段 < 10 / 任务 < 20 → 1013")
+    void splitRejectsBadSegments() {
+        DailyTask task = task(102L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(40);
+        when(dailyTaskMapper.selectById(102L)).thenReturn(task);
+
+        assertThatThrownBy(() -> service.split(USER_ID, 102L, List.of(40)))
+                .isInstanceOf(BizException.class).satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1013));
+
+        assertThatThrownBy(() -> service.split(USER_ID, 102L, List.of(50, 10, 10))) // 合计变了会被合计校验拦
+                .isInstanceOf(BizException.class);
+
+        task.setEstMinutes(15);
+        assertThatThrownBy(() -> service.split(USER_ID, 102L, List.of(10, 5)))
+                .isInstanceOf(BizException.class).satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1013));
+    }
+
+    @Test
+    @DisplayName("PLAN 任务拆分 → 1008")
+    void splitRejectsPlanTask() {
+        DailyTask plan = task(103L, USER_ID, today, DailyTask.SOURCE_PLAN);
+        plan.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(103L)).thenReturn(plan);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.split(USER_ID, 103L, List.of(30, 30)));
+        assertThat(ex.getCode()).isEqualTo(1008);
+    }
+
+    @Test
+    @DisplayName("已拆分任务再拆 → 1013")
+    void splitRejectsAlreadySegmented() {
+        DailyTask task = task(104L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(104L)).thenReturn(task);
+        when(segmentMapper.selectCount(any())).thenReturn(2L); // 已拆分
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.split(USER_ID, 104L, List.of(30, 30)));
+        assertThat(ex.getCode()).isEqualTo(1013);
+    }
+
+    @Test
+    @DisplayName("I4 状态推导：最后一段置 DONE → 主任务变 DONE 且触发 recalcRange；撤销后回到 TODO")
+    void segmentStatusChangeDerivesParentStatus() {
+        DailyTask task = task(105L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(105L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(anyLong(), anyLong(), any(), any())).thenReturn(1);
+
+        DailyTaskSegment seg = segment(1L, 105L, 1, 30, DailyTaskSegment.STATUS_TODO, null);
+        when(segmentMapper.selectById(1L)).thenReturn(seg);
+
+        // 第一次：全 TODO
+        when(segmentMapper.selectList(any())).thenReturn(List.of(
+                segment(1L, 105L, 1, 30, DailyTaskSegment.STATUS_TODO, null),
+                segment(2L, 105L, 2, 30, DailyTaskSegment.STATUS_TODO, null)
+        ));
+        service.changeSegmentStatus(USER_ID, 105L, 1L, DailyTaskSegment.STATUS_DONE);
+        // 主任务仍应为 TODO（只完成了一段）
+        verify(dailyTaskMapper).updateActiveStatus(105L, USER_ID, DailyTask.STATUS_TODO, null);
+
+        // 第二次：两段都 DONE
+        when(segmentMapper.selectList(any())).thenReturn(List.of(
+                segment(1L, 105L, 1, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now()),
+                segment(2L, 105L, 2, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now())
+        ));
+        // changeSegmentStatus 内部 syncParentStatus 后会再 getOwned 拿最新 task，需要重 stub
+        when(dailyTaskMapper.selectById(105L)).thenReturn(task);
+        DailyTaskSegment seg2 = segment(2L, 105L, 2, 30, DailyTaskSegment.STATUS_TODO, null);
+        when(segmentMapper.selectById(2L)).thenReturn(seg2);
+        service.changeSegmentStatus(USER_ID, 105L, 2L, DailyTaskSegment.STATUS_DONE);
+        verify(dailyTaskMapper).updateActiveStatus(eq(105L), eq(USER_ID), eq(DailyTask.STATUS_DONE), any(LocalDateTime.class));
+
+        // recalcRange 每次都被调用
+        verify(checkinStatService, times(2)).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("I5 级联：主任务置 DONE → 全分段 DONE；主任务原 SKIPPED 置 TODO → 分段不动只重新推导")
+    void changeStatusCascadesSegments() {
+        DailyTask task = task(106L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        task.setStatus(DailyTask.STATUS_SKIPPED);
+        when(dailyTaskMapper.selectById(106L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(anyLong(), anyLong(), any(), any())).thenReturn(1);
+        when(segmentMapper.selectCount(any())).thenReturn(2L);
+
+        // SKIPPED → TODO（取消跳过）：分段不动，按 I4 重新推导
+        when(segmentMapper.selectList(any())).thenReturn(List.of(
+                segment(1L, 106L, 1, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now()),
+                segment(2L, 106L, 2, 30, DailyTaskSegment.STATUS_TODO, null)
+        ));
+        service.changeStatus(USER_ID, 106L, DailyTask.STATUS_TODO);
+        // 不应调 segmentMapper.update
+        verify(segmentMapper, never()).update(any(), any());
+        // 但 syncParentStatus 会调 updateActiveStatus（第二次 sync）
+        // 第一次 updateActiveStatus 是 TODO；第二次 syncParentStatus 因有一段未完成 → TODO
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("I5 级联：主任务置 DONE → 全分段置 DONE")
+    void changeStatusDoneCascadesSegments() {
+        DailyTask task = task(107L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        task.setStatus(DailyTask.STATUS_TODO);
+        when(dailyTaskMapper.selectById(107L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(anyLong(), anyLong(), any(), any())).thenReturn(1);
+        when(segmentMapper.selectCount(any())).thenReturn(2L);
+
+        service.changeStatus(USER_ID, 107L, DailyTask.STATUS_DONE);
+
+        verify(segmentMapper).update(any(), any());
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("调整拆分：存在已完成分段 → 1013")
+    void adjustRejectsWhenAnySegmentDone() {
+        DailyTask task = task(108L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(108L)).thenReturn(task);
+        // 注意：adjustSplit 内部调 loadSegments 而非 hasSegments，所以不 stub selectCount
+        when(segmentMapper.selectList(any())).thenReturn(List.of(
+                segment(1L, 108L, 1, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now()),
+                segment(2L, 108L, 2, 30, DailyTaskSegment.STATUS_TODO, null)
+        ));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.adjustSplit(USER_ID, 108L, List.of(25, 35)));
+        assertThat(ex.getCode()).isEqualTo(1013);
+    }
+
+    @Test
+    @DisplayName("取消拆分：物理删除分段；全分段 DONE → 主任务 DONE；否则 TODO")
+    void mergeDeletesSegmentsAndDerivesParent() {
+        DailyTask task = task(109L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(109L)).thenReturn(task);
+        when(dailyTaskMapper.updateActiveStatus(anyLong(), anyLong(), any(), any())).thenReturn(1);
+
+        List<DailyTaskSegment> allDone = List.of(
+                segment(1L, 109L, 1, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now()),
+                segment(2L, 109L, 2, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now())
+        );
+        when(segmentMapper.selectList(any())).thenReturn(allDone);
+
+        service.mergeSplit(USER_ID, 109L);
+
+        verify(segmentMapper).delete(any());
+        ArgumentCaptor<LocalDateTime> completedAtCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(dailyTaskMapper).updateActiveStatus(anyLong(), anyLong(),
+                org.mockito.ArgumentMatchers.eq(DailyTask.STATUS_DONE), completedAtCaptor.capture());
+        assertThat(completedAtCaptor.getValue()).isNotNull();
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("已拆分任务 shorten → 1013")
+    void shortenRejectsSegmented() {
+        DailyTask task = task(110L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        task.setEstMinutes(60);
+        when(dailyTaskMapper.selectById(110L)).thenReturn(task);
+        when(segmentMapper.selectCount(any())).thenReturn(2L);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.shorten(USER_ID, 110L, 40));
+        assertThat(ex.getCode()).isEqualTo(1013);
+    }
+
+    @Test
+    @DisplayName("删除主任务 → 分段一并物理删除")
+    void deleteMainTaskCascadesSegments() {
+        DailyTask task = task(111L, USER_ID, today, DailyTask.SOURCE_MANUAL);
+        when(dailyTaskMapper.selectById(111L)).thenReturn(task);
+
+        service.delete(USER_ID, 111L);
+
+        verify(segmentMapper).delete(any());
+        verify(dailyTaskMapper).deleteById(111L);
+        verify(checkinStatService).recalcRange(USER_ID, today);
+    }
+
+    @Test
+    @DisplayName("单段打卡：非法 status → 1009；分段不属该任务 → 1006")
+    void segmentStatusRejectsIllegalOrAlien() {
+        // 归属校验：segment.taskId=777，接口传 id=112 → 1006
+        DailyTaskSegment seg = segment(99L, 777L, 1, 30, DailyTaskSegment.STATUS_TODO, null);
+        when(segmentMapper.selectById(99L)).thenReturn(seg);
+        BizException ex = assertThrows(BizException.class,
+                () -> service.changeSegmentStatus(USER_ID, 112L, 99L, DailyTaskSegment.STATUS_DONE));
+        assertThat(ex.getCode()).isEqualTo(1006);
+
+        // 非法 status → 1009（在 status 校验层就抛，不会走到 selectById）
+        BizException ex2 = assertThrows(BizException.class,
+                () -> service.changeSegmentStatus(USER_ID, 112L, 100L, "UNKNOWN"));
+        assertThat(ex2.getCode()).isEqualTo(1009);
+    }
+
+    @Test
+    @DisplayName("list 返回带 segments 的主任务；未拆分为空列表")
+    void listFillsSegmentsBatch() {
+        DailyTaskVO t1 = new DailyTaskVO();
+        t1.setId(113L);
+        t1.setEstMinutes(60);
+        DailyTaskVO t2 = new DailyTaskVO();
+        t2.setId(114L);
+        t2.setEstMinutes(40);
+        when(dailyTaskMapper.listByDate(USER_ID, today)).thenReturn(List.of(t1, t2));
+        when(segmentMapper.selectList(any())).thenReturn(List.of(
+                segment(1L, 113L, 1, 30, DailyTaskSegment.STATUS_DONE, LocalDateTime.now()),
+                segment(2L, 113L, 2, 30, DailyTaskSegment.STATUS_TODO, null)
+        ));
+
+        List<DailyTaskVO> list = service.list(USER_ID, today);
+
+        assertThat(list).hasSize(2);
+        assertThat(list.get(0).getSegments()).hasSize(2);
+        assertThat(list.get(1).getSegments()).isEmpty();
+    }
+
     // ---------- 内部辅助 ----------
+
+    private DailyTaskSegment segment(Long id, Long taskId, int seq, int estMinutes, String status, LocalDateTime completedAt) {
+        DailyTaskSegment seg = new DailyTaskSegment();
+        seg.setId(id);
+        seg.setTaskId(taskId);
+        seg.setSeq(seq);
+        seg.setEstMinutes(estMinutes);
+        seg.setStatus(status);
+        seg.setCompletedAt(completedAt);
+        return seg;
+    }
 
     private DailyTaskRequest request(LocalDate date, String title) {
         DailyTaskRequest req = new DailyTaskRequest();

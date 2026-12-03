@@ -100,13 +100,40 @@ public class DailyTaskController {
         return Result.ok(dailyTaskService.defer(userId, id, req.targetDate()));
     }
 
-    /** 拆分任务（仅 MANUAL；PLAN 返回 1008） */
+    /** 拆分任务：主任务 + 分段子项模型（仅 MANUAL；PLAN 返回 1008） */
     @PostMapping("/{id}/split")
     @RequirePermission("task:edit")
-    public Result<List<DailyTaskVO>> split(@RequestAttribute("currentUserId") Long userId,
+    public Result<DailyTaskVO> split(@RequestAttribute("currentUserId") Long userId,
+                                     @PathVariable Long id,
+                                     @Valid @RequestBody SplitRequest req) {
+        return Result.ok(dailyTaskService.split(userId, id, req.splitMinutes()));
+    }
+
+    /** 调整拆分：已有分段的任务重新分配分段时长；存在已完成分段 → 1013 */
+    @PutMapping("/{id}/split")
+    @RequirePermission("task:edit")
+    public Result<DailyTaskVO> adjustSplit(@RequestAttribute("currentUserId") Long userId,
                                            @PathVariable Long id,
                                            @Valid @RequestBody SplitRequest req) {
-        return Result.ok(dailyTaskService.split(userId, id, req.splitMinutes()));
+        return Result.ok(dailyTaskService.adjustSplit(userId, id, req.splitMinutes()));
+    }
+
+    /** 取消拆分（合并）：物理删除分段行，主任务按分段真实状态重新推导 */
+    @DeleteMapping("/{id}/split")
+    @RequirePermission("task:edit")
+    public Result<DailyTaskVO> mergeSplit(@RequestAttribute("currentUserId") Long userId,
+                                          @PathVariable Long id) {
+        return Result.ok(dailyTaskService.mergeSplit(userId, id));
+    }
+
+    /** 单段打卡：TODO / DONE 切换；非法 status → 1009；分段不属该任务 → 1006 */
+    @PutMapping("/{id}/segments/{segmentId}/status")
+    @RequirePermission("task:edit")
+    public Result<DailyTaskVO> changeSegmentStatus(@RequestAttribute("currentUserId") Long userId,
+                                                   @PathVariable Long id,
+                                                   @PathVariable Long segmentId,
+                                                   @Valid @RequestBody DailyTaskSegmentStatusRequest req) {
+        return Result.ok(dailyTaskService.changeSegmentStatus(userId, id, segmentId, req.status()));
     }
 
     /** 缩短任务预估时长（MANUAL/PLAN 均可；PLAN 同步 plan_task.estMinutes） */
@@ -125,8 +152,14 @@ public class DailyTaskController {
 
     public record SplitRequest(
             @jakarta.validation.constraints.NotEmpty(message = "分段时长不能为空")
-            @jakarta.validation.constraints.Size(min = 2, message = "至少拆成 2 段")
-            List<@jakarta.validation.constraints.Min(10) Integer> splitMinutes) {
+            @jakarta.validation.constraints.Size(min = 2, max = 10, message = "分段数量需在 2 到 10 段之间")
+            List<@jakarta.validation.constraints.Min(value = 10, message = "每段至少 10 分钟")
+                  @jakarta.validation.constraints.Max(value = 1440, message = "单段时长不能超过 1440 分钟") Integer> splitMinutes) {
+    }
+
+    public record DailyTaskSegmentStatusRequest(
+            @jakarta.validation.constraints.NotBlank(message = "状态不能为空")
+            String status) {
     }
 
     public record ShortenRequest(

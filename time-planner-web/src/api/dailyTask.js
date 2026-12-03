@@ -30,6 +30,17 @@ export const deferDailyTask = (id, targetDate) =>
 export const splitDailyTask = (id, splitMinutes) =>
   request.post(`/daily-tasks/${id}/split`, { splitMinutes })
 
+/** 调整拆分（已拆分任务重新分配分段；splitMinutes: number[]；存在已完成分段 → 1013） */
+export const adjustSplitDailyTask = (id, splitMinutes) =>
+  request.put(`/daily-tasks/${id}/split`, { splitMinutes })
+
+/** 取消拆分（合并：物理删除分段行，主任务按分段真实状态重新推导） */
+export const mergeDailyTask = id => request.delete(`/daily-tasks/${id}/split`)
+
+/** 单段打卡（TODO / DONE 切换；非法 status → 1009；分段不属该任务 → 1006） */
+export const changeSegmentStatus = (id, segmentId, status) =>
+  request.put(`/daily-tasks/${id}/segments/${segmentId}/status`, { status })
+
 /** 缩短任务预估时长（newMinutes: number） */
 export const shortenDailyTask = (id, newMinutes) =>
   request.put(`/daily-tasks/${id}/shorten`, { newMinutes })

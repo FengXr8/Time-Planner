@@ -105,6 +105,7 @@
           :recorded-blocks="recordedBlocks"
           :can-edit="canEdit"
           :search-q="searchQ"
+          :date="date"
           @toggle="onToggle"
           @skip="onSkip"
           @restore="onRestore"
@@ -114,6 +115,9 @@
           @defer="openDefer"
           @split="openSplit"
           @shorten="openShorten"
+          @segment-check="onSegmentCheck"
+          @adjust-split="onAdjustSplit"
+          @merge-split="onMergeSplit"
         />
       </div>
 
@@ -265,8 +269,10 @@
             :step="10"
             controls-position="right"
             style="width: 160px"
+            :disabled="editingHasSegments"
           />
           <span class="unit">分钟</span>
+          <span v-if="editingHasSegments" class="hint-inline">（已拆分任务不可修改总时长，请先取消拆分）</span>
         </el-form-item>
         <el-form-item label="优先级">
           <el-radio-group v-model="form.priority">
@@ -377,34 +383,13 @@
       </template>
     </el-dialog>
 
-    <!-- 拆分 -->
-    <el-dialog v-model="splitDialog" class="sg-dialog" append-to-body title="拆分任务" width="420px">
-      <el-form label-width="72px">
-        <el-form-item label="任务">
-          <span>{{ splitTask?.title }}（{{ splitTask?.estMinutes }} 分钟）</span>
-        </el-form-item>
-        <el-form-item label="分段时长">
-          <div class="split-rows">
-            <div v-for="(m, i) in splitParts" :key="i" class="split-row">
-              <el-input-number v-model="splitParts[i]" :min="10" :max="splitTask?.estMinutes" :step="10" size="small" />
-              <span class="unit">分钟</span>
-              <button v-if="splitParts.length > 2" type="button" class="mini-link danger" @click="splitParts.splice(i, 1)">删除</button>
-            </div>
-            <button type="button" class="mini-link" @click="splitParts.push(30)">+ 添加一段</button>
-          </div>
-        </el-form-item>
-        <el-form-item label="合计">
-          <span :class="{ over: splitSum !== splitTask?.estMinutes }">{{ splitSum }} 分钟</span>
-          <span v-if="splitSum !== splitTask?.estMinutes" class="hint">（与原时长不一致，以分段为准）</span>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dlg-footer">
-          <button type="button" class="sg-btn ghost" @click="splitDialog = false">取消</button>
-          <button type="button" class="sg-btn" :disabled="actionLoading" @click="submitSplit">{{ actionLoading ? '处理中…' : '确认拆分' }}</button>
-        </div>
-      </template>
-    </el-dialog>
+    <!-- 拆分 / 调整拆分 -->
+    <SplitTaskDialog
+      v-model="splitDialog"
+      :task="splitTask"
+      :initial-segments="splitInitialSegments"
+      @submitted="() => reload()"
+    />
 
     <!-- 缩短 -->
     <el-dialog v-model="shortenDialog" class="sg-dialog" append-to-body title="缩短任务时长" width="420px">
@@ -439,7 +424,9 @@ import {
   deleteDailyTask,
   deferDailyTask,
   splitDailyTask,
-  shortenDailyTask
+  shortenDailyTask,
+  changeSegmentStatus,
+  mergeDailyTask
 } from '../api/dailyTask'
 import { createTimeBlock, listTimeBlocks, updateTimeBlock } from '../api/timeBlock'
 import { listCategories } from '../api/category'
@@ -456,6 +443,8 @@ import SgIcon from '../components/sg/SgIcon.vue'
 import MiniFlower from './daily/MiniFlower.vue'
 import MiniWeekCalendar from './daily/MiniWeekCalendar.vue'
 import TaskCardList from './daily/TaskCardList.vue'
+import SplitTaskDialog from './daily/SplitTaskDialog.vue'
+import { completedMinutes, plannedMinutes } from './daily/taskSegmentCore'
 
 const pad = n => String(n).padStart(2, '0')
 const todayStr = () => {
@@ -499,11 +488,10 @@ const dateLabel = computed(() => {
 })
 
 // 进度卡片分钟数：由当前任务列表前端求和（全量，不受搜索影响）
+// 已拆分任务按已完成分段分钟累加，未拆分任务按原规则整段计。
 const loadStat = computed(() => {
-  const total = list.value.reduce((s, t) => s + (t.estMinutes || 0), 0)
-  const done = list.value
-    .filter(t => t.status === 'DONE')
-    .reduce((s, t) => s + (t.estMinutes || 0), 0)
+  const total = list.value.reduce((s, t) => s + plannedMinutes(t), 0)
+  const done = list.value.reduce((s, t) => s + completedMinutes(t), 0)
   return { total, done }
 })
 const loadTotal = computed(() => loadStat.value.total)
@@ -621,6 +609,12 @@ function openCreate() {
   form.priority = 2
   dialog.value = true
 }
+const editingHasSegments = computed(() => {
+  if (!editingId.value) return false
+  const row = list.value.find(t => t.id === editingId.value)
+  return row && Array.isArray(row.segments) && row.segments.length > 0
+})
+
 function openEdit(row) {
   editingId.value = row.id
   form.title = row.title
@@ -773,32 +767,45 @@ async function submitDefer() {
   }
 }
 
-// 拆分（仅手工任务，菜单入口已保证）
+// 拆分 / 调整拆分：统一由 SplitTaskDialog 组件承载
 const splitDialog = ref(false)
 const splitTask = ref(null)
-const splitParts = ref([])
-const splitSum = computed(() => splitParts.value.reduce((s, m) => s + (Number(m) || 0), 0))
+const splitInitialSegments = computed(() => {
+  // 调整拆分时传入现有分段分钟数；普通拆分返回 null
+  const t = splitTask.value
+  if (!t) return null
+  if (Array.isArray(t.segments) && t.segments.length > 0) {
+    return t.segments.map(s => s.estMinutes)
+  }
+  return null
+})
 function openSplit(task) {
   splitTask.value = task
-  const half = Math.max(10, Math.round((task.estMinutes || 60) / 2 / 10) * 10)
-  splitParts.value = [half, (task.estMinutes || 60) - half]
   splitDialog.value = true
 }
-async function submitSplit() {
-  const parts = splitParts.value.map(m => Number(m)).filter(m => m >= 10)
-  if (parts.length < 2) {
-    ElMessage.warning('至少拆成 2 段，每段不少于 10 分钟')
-    return
-  }
+
+// 从 TaskSegmentPanel 底部按钮触发调整 / 取消拆分 / 单段打卡
+function onAdjustSplit(task) { splitTask.value = task; splitDialog.value = true }
+async function onMergeSplit(task) {
+  try {
+    await ElMessageBox.confirm(
+      `确定取消「${task.title}」的拆分？分段行将被删除，该任务会合并成一整段。`,
+      '取消拆分',
+      { confirmButtonText: '确定取消', cancelButtonText: '再想想', type: 'warning' }
+    )
+  } catch { return }
   actionLoading.value = true
   try {
-    await splitDailyTask(splitTask.value.id, parts)
-    ElMessage.success(`已拆分为 ${parts.length} 段`)
-    splitDialog.value = false
+    await mergeDailyTask(task.id)
+    ElMessage.success('已取消拆分')
     await reload()
-  } finally {
-    actionLoading.value = false
-  }
+  } catch (e) { /* request 层已拦截 */ } finally { actionLoading.value = false }
+}
+async function onSegmentCheck({ taskId, segmentId, status }) {
+  try {
+    await changeSegmentStatus(taskId, segmentId, status)
+    await reload()
+  } catch (e) { /* request 层已拦截 */ }
 }
 
 // 缩短
@@ -1323,6 +1330,10 @@ onMounted(reload)
   .layout {
     grid-template-columns: 1fr;
   }
+}
+
+.hint-inline {
+  font-size: 12px; color: var(--text-muted, #999); margin-left: 6px;
 }
 </style>
 
