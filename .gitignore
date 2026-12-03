@@ -24,3 +24,14 @@ backend.err
 # 本地数据库备份与生成报告
 /backup_db_*.sql
 /time-planner-project-report/
+
+# 本地临时产物（AI 工作留档、素材源图、排查文本）
+/_old_build/
+/_gen_art/
+/_*.txt
+/_*.log
+/ls1.txt
+/ls2.txt
+/banner-greet.png
+/bg-home.png
+/bg-shiguang.png
