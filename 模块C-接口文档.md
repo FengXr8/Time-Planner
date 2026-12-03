@@ -99,6 +99,32 @@
 | `currentStreak` | number | 展示用连续成功天数（口径见 4.2） |
 | `history` | DailyDayStatVO[] | 近 7 天快照，按日期升序，末项为查询日 |
 
+### 2.4 CheckinMonthSummaryVO（打卡热力日历）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `month` | string | 月份 `yyyy-MM` |
+| `days` | DaySummary[] | 当月有任务的日子，按日期升序；无任务的日期不出现 |
+| `summary` | Summary | 月汇总 + 全历史汇总 |
+
+`DaySummary`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `date` | string | 日期 `yyyy-MM-dd` |
+| `totalCount` | number | 当日任务总数 |
+| `doneCount` | number | 当日已完成数 |
+| `completionRate` | number | 完成率百分比 `0-100` |
+| `level` | number | 热力档位：`0` 未打卡 / `1` 少量 / `2` 一般 / `3` 很棒 |
+
+`Summary`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `checkinDays` | number | 本月 `done_count > 0` 的天数 |
+| `longestStreak` | number | 该用户全历史 `MAX(streak)` |
+| `totalMinutes` | number | 该用户全历史 `time_block` 时长合计（分钟） |
+
 ---
 
 ## 3. 接口详情
@@ -258,6 +284,40 @@
 限制：
 - 仅 `source = MANUAL` 可删除；`PLAN` 任务返回 **1008**
 - 删除后重算该日至今天的统计；若该日已无任务，对应 `checkin_stat` 行会被删除
+
+### 3.7 打卡热力日历
+
+`GET /api/daily-tasks/checkin-summary?month=2026-12`
+
+权限：`task:view`
+
+| 参数 | 位置 | 必填 | 说明 |
+|---|---|---|---|
+| `month` | query | 是 | `yyyy-MM`；格式非法返回 **1009** |
+
+响应 `data`：`CheckinMonthSummaryVO`
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "month": "2026-12",
+    "days": [
+      { "date": "2026-12-01", "totalCount": 3, "doneCount": 3, "completionRate": 100.00, "level": 3 },
+      { "date": "2026-12-02", "totalCount": 2, "doneCount": 1, "completionRate": 50.00, "level": 2 },
+      { "date": "2026-12-03", "totalCount": 2, "doneCount": 0, "completionRate": 0.00, "level": 0 }
+    ],
+    "summary": { "checkinDays": 2, "longestStreak": 12, "totalMinutes": 809 }
+  }
+}
+```
+
+业务说明：
+- `days` 直接读 `checkin_stat` 月度快照，只返回有任务的日子；未来日期不会产生快照，前端按日期自行显示「已排期」样式
+- `level` 档位：`done_count = 0 → 0`；`completionRate < 50 → 1`；`50 ≤ rate < 100 → 2`；`rate = 100 → 3`
+- `checkinDays` 只统计 `done_count > 0` 的天数
+- `longestStreak` 取全历史 `MAX(streak)`，`totalMinutes` 用单条 `SUM` 聚合查询，不拉明细
 
 ---
 
@@ -700,3 +760,4 @@ sequenceDiagram
 | 2026-10-30 | 补记支持编辑与重复补记拦截：备注内嵌任务 ID、当天不得晚于当前时刻 |
 | 2026-10-30 | 补记关联改存 `time_block.source`（`task:{id}`），备注只保留「打卡补记：内容」，备注中不再出现任务 ID |
 | 2026-10-30 | 后端新增二次校验：带 `taskId` 的补记若 `endTime` 晚于当前时刻返回 1001 |
+| 2026-12-03 | 新增 `GET /api/daily-tasks/checkin-summary`：打卡热力日历月度档位 + 本月打卡 / 最长连续 / 累计时长汇总 |
