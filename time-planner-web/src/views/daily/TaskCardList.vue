@@ -1,143 +1,117 @@
 <template>
-  <div v-loading="loading" class="task-card-list">
+  <div v-loading="loading" class="task-list">
     <template v-if="tasks.length">
-      <div v-if="planTasks.length" class="group">
-        <div class="group-title">计划任务 <span class="group-count">{{ planTasks.length }}</span></div>
-        <div v-for="t in planTasks" :key="t.id" class="task-card" :class="cardClass(t)">
-          <div class="bar" />
-          <button
-            type="button"
-            class="check"
-            :class="{ checked: t.status === 'DONE' }"
-            :disabled="t.status === 'SKIPPED'"
-            @click="$emit('toggle', t, t.status !== 'DONE')"
-          >
-            <el-icon v-if="t.status === 'DONE'"><Check /></el-icon>
-          </button>
-          <div class="body">
-            <div class="title-row">
-              <span class="title">{{ t.title }}</span>
-              <el-tag v-if="t.status === 'SKIPPED'" type="info" size="small">已跳过</el-tag>
-            </div>
-            <div class="subtitle">
-              {{ t.planTitle || '学习计划' }}<template v-if="t.phaseName"> · {{ t.phaseName }}</template>
-            </div>
-          </div>
-          <div class="meta">
-            <span class="mins">{{ t.estMinutes ? t.estMinutes + ' 分钟' : '—' }}</span>
-            <span class="prio" :class="'p' + t.priority">{{ priorityText(t.priority) }}</span>
-          </div>
-          <el-dropdown trigger="click" @command="cmd => onCommand(cmd, t)">
-            <el-button class="more" text circle>
-              <el-icon><MoreFilled /></el-icon>
-            </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-if="t.status === 'SKIPPED'" command="restore">取消跳过</el-dropdown-item>
-                <el-dropdown-item v-else-if="t.status === 'DONE'" command="record">
-                  {{ hasRecord(t) ? '编辑补记' : '补记时间' }}
-                </el-dropdown-item>
-                <template v-else-if="t.status === 'TODO'">
-                  <el-dropdown-item command="skip">跳过</el-dropdown-item>
-                  <el-dropdown-item command="defer">顺延到…</el-dropdown-item>
-                  <el-dropdown-item v-if="t.source === 'MANUAL'" command="split">拆分</el-dropdown-item>
-                  <el-dropdown-item command="shorten">缩短时长</el-dropdown-item>
-                </template>
-                <template v-if="t.source === 'MANUAL'">
-                  <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
-                </template>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-      </div>
+      <div
+        v-for="t in tasks"
+        :key="t.id"
+        class="task-card"
+        :class="{ done: t.status === 'DONE', skipped: t.status === 'SKIPPED' }"
+      >
+        <!-- 勾选框：方形圆角 6px -->
+        <button
+          type="button"
+          class="check"
+          :class="checkClass(t)"
+          :disabled="!canEdit || t.status === 'SKIPPED'"
+          :aria-label="t.status === 'DONE' ? '标记为未完成' : '标记为完成'"
+          @click="$emit('toggle', t, t.status !== 'DONE')"
+        >
+          <SgIcon v-if="t.status === 'DONE'" name="check" :size="14" :stroke-width="2.6" />
+          <span v-else-if="t.status === 'SKIPPED'" class="dash" />
+        </button>
 
-      <div v-if="manualTasks.length" class="group">
-        <div class="group-title">手工任务 <span class="group-count">{{ manualTasks.length }}</span></div>
-        <div v-for="t in manualTasks" :key="t.id" class="task-card" :class="cardClass(t)">
-          <div class="bar" />
-          <button
-            type="button"
-            class="check"
-            :class="{ checked: t.status === 'DONE' }"
-            :disabled="t.status === 'SKIPPED'"
-            @click="$emit('toggle', t, t.status !== 'DONE')"
-          >
-            <el-icon v-if="t.status === 'DONE'"><Check /></el-icon>
-          </button>
-          <div class="body">
-            <div class="title-row">
-              <span class="title">{{ t.title }}</span>
-              <el-tag v-if="t.status === 'SKIPPED'" type="info" size="small">已跳过</el-tag>
-            </div>
+        <!-- 中间：标题 + 标签 -->
+        <div class="body">
+          <div class="title">{{ t.title }}</div>
+          <div class="tags">
+            <span class="prio" :class="'p' + (t.priority || 3)">{{ prioText(t.priority) }}</span>
+            <span v-if="t.source === 'PLAN' && t.planTitle" class="plan-src">
+              {{ t.planTitle }}<template v-if="t.phaseName"> · {{ t.phaseName }}</template>
+            </span>
+            <span v-if="t.status === 'SKIPPED'" class="skip-tag">已跳过</span>
           </div>
-          <div class="meta">
-            <span class="mins">{{ t.estMinutes ? t.estMinutes + ' 分钟' : '—' }}</span>
-            <span class="prio" :class="'p' + t.priority">{{ priorityText(t.priority) }}</span>
-          </div>
-          <el-dropdown trigger="click" @command="cmd => onCommand(cmd, t)">
-            <el-button class="more" text circle>
-              <el-icon><MoreFilled /></el-icon>
-            </el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-if="t.status === 'SKIPPED'" command="restore">取消跳过</el-dropdown-item>
-                <el-dropdown-item v-else-if="t.status === 'DONE'" command="record">
-                  {{ hasRecord(t) ? '编辑补记' : '补记时间' }}
-                </el-dropdown-item>
-                <template v-else-if="t.status === 'TODO'">
-                  <el-dropdown-item command="skip">跳过</el-dropdown-item>
-                  <el-dropdown-item command="defer">顺延到…</el-dropdown-item>
-                  <el-dropdown-item v-if="t.source === 'MANUAL'" command="split">拆分</el-dropdown-item>
-                  <el-dropdown-item command="shorten">缩短时长</el-dropdown-item>
-                </template>
-                <template v-if="t.source === 'MANUAL'">
-                  <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
-                </template>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+        </div>
+
+        <!-- 右侧：目标分钟 + 铅笔 + 三个点（仅手工任务） -->
+        <div class="right">
+          <span class="mins">目标 {{ t.estMinutes || 0 }} 分钟</span>
+          <template v-if="canEdit && t.source === 'MANUAL'">
+            <button type="button" class="icon-btn" title="编辑" @click="$emit('edit', t)">
+              <SgIcon name="edit" :size="17" />
+            </button>
+            <el-dropdown trigger="click" popper-class="sg-dropdown" @command="cmd => onCommand(cmd, t)">
+              <button type="button" class="icon-btn" title="更多">
+                <SgIcon name="more" :size="18" />
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="t.status === 'SKIPPED'" command="restore">取消跳过</el-dropdown-item>
+                  <el-dropdown-item v-else-if="t.status === 'DONE'" command="record">
+                    {{ hasRecord(t) ? '编辑补记' : '补记时间' }}
+                  </el-dropdown-item>
+                  <template v-else>
+                    <el-dropdown-item command="skip">跳过</el-dropdown-item>
+                    <el-dropdown-item command="defer">顺延到…</el-dropdown-item>
+                    <el-dropdown-item command="shorten">缩短时长</el-dropdown-item>
+                    <el-dropdown-item command="split">拆分</el-dropdown-item>
+                  </template>
+                  <el-dropdown-item command="edit" divided>编辑</el-dropdown-item>
+                  <el-dropdown-item command="delete">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </template>
         </div>
       </div>
     </template>
 
-    <div v-else class="empty">
-      <el-icon :size="36" color="#c0c4cc"><Calendar /></el-icon>
-      <p>这一天还没有任务</p>
-      <p class="empty-sub">点右上角「新增任务」开始</p>
+    <div v-else class="sg-card card empty">
+      <div class="sg-empty">
+        <SgIcon name="list" :size="40" :stroke-width="1.3" />
+        <span>{{ emptyText }}</span>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import SgIcon from '../../components/sg/SgIcon.vue'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
   loading: Boolean,
-  /** 已补记时间块映射：taskId -> block */
-  recordedBlocks: { type: Object, default: () => ({}) }
+  recordedBlocks: { type: Object, default: () => ({}) },
+  canEdit: { type: Boolean, default: true },
+  searchQ: { type: String, default: '' }
 })
 
-const emit = defineEmits(['toggle', 'skip', 'restore', 'record', 'edit', 'delete', 'defer', 'split', 'shorten'])
+const emit = defineEmits([
+  'toggle',
+  'skip',
+  'restore',
+  'record',
+  'edit',
+  'delete',
+  'defer',
+  'split',
+  'shorten'
+])
 
 const PRIORITY_TEXT = { 1: '核心', 2: '重要', 3: '可选' }
-
-const planTasks = computed(() => props.tasks.filter(t => t.source === 'PLAN'))
-const manualTasks = computed(() => props.tasks.filter(t => t.source !== 'PLAN'))
-
-const priorityText = p => PRIORITY_TEXT[p] || '—'
+const prioText = p => PRIORITY_TEXT[p] || '可选'
 const hasRecord = t => !!props.recordedBlocks[t.id]
 
-function cardClass(t) {
-  return {
-    done: t.status === 'DONE',
-    skipped: t.status === 'SKIPPED',
-    ['p' + (t.priority || 3)]: true
-  }
-}
+const checkClass = t => ({
+  done: t.status === 'DONE',
+  skipped: t.status === 'SKIPPED'
+})
+
+const emptyText = computed(() =>
+  props.searchQ
+    ? `没有找到匹配「${props.searchQ}」的任务`
+    : '这一天还没有任务，点上方「添加今日任务」开始'
+)
 
 function onCommand(cmd, task) {
   emit(cmd, task)
@@ -145,156 +119,164 @@ function onCommand(cmd, task) {
 </script>
 
 <style scoped>
-.task-card-list {
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-height: 120px;
 }
-.group {
-  margin-bottom: 16px;
-}
-.group-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 10px;
-}
-.group-count {
-  font-size: 12px;
-  font-weight: normal;
-  color: #909399;
-  margin-left: 4px;
-}
+
 .task-card {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 12px 14px 12px 0;
-  margin-bottom: 10px;
-  position: relative;
-  overflow: hidden;
-  transition: opacity 0.2s;
+  padding: 12px 14px;
+  background: rgba(255, 251, 244, 0.86);
+  border: 1.5px solid var(--sg-line);
+  border-radius: var(--sg-radius);
+  box-shadow: 0 3px 12px rgba(120, 90, 60, 0.06);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 .task-card:hover {
-  border-color: #d9ecff;
+  border-color: rgba(243, 167, 163, 0.45);
+  box-shadow: 0 6px 18px rgba(120, 90, 60, 0.1);
+  transform: translateY(-1px);
 }
 .task-card.done {
-  opacity: 0.55;
+  opacity: 0.85;
 }
 .task-card.done .title {
-  text-decoration: line-through;
-  color: #909399;
-}
-.task-card.skipped {
   opacity: 0.6;
 }
-.bar {
-  width: 4px;
-  align-self: stretch;
-  flex-shrink: 0;
+.task-card.skipped {
+  opacity: 0.7;
 }
-.task-card.p1 .bar {
-  background: #f56c6c;
-}
-.task-card.p2 .bar {
-  background: #e6a23c;
-}
-.task-card.p3 .bar {
-  background: #c0c4cc;
-}
-.task-card.done .bar,
-.task-card.skipped .bar {
-  background: #dcdfe6;
-}
+
+/* 勾选框 */
 .check {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2px solid #c0c4cc;
-  background: #fff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
   flex-shrink: 0;
-  transition: all 0.15s;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1.6px solid rgba(91, 70, 54, 0.3);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.7);
+  color: transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
-.check:hover {
-  border-color: #67c23a;
+.check:hover:not(:disabled) {
+  border-color: var(--sg-mint-deep);
 }
-.check.checked {
-  border-color: #67c23a;
-  background: #67c23a;
+.check.done {
+  border-color: var(--sg-mint-deep);
+  background: var(--sg-mint-deep);
   color: #fff;
+}
+.check.skipped {
+  border-color: #cdbfae;
+  background: #cdbfae;
+  cursor: not-allowed;
 }
 .check:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
 }
+.check .dash {
+  width: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: #fff;
+}
+
+/* 中间内容 */
 .body {
   flex: 1;
   min-width: 0;
 }
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 .title {
-  font-size: 14px;
-  color: #303133;
-  font-weight: 500;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sg-brown);
+  line-height: 1.4;
+  word-break: break-word;
 }
-.subtitle {
-  font-size: 12px;
-  color: #909399;
-  margin-top: 4px;
-}
-.meta {
+.tags {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-.mins {
-  font-size: 13px;
-  color: #606266;
-  min-width: 56px;
-  text-align: right;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 5px;
 }
 .prio {
-  font-size: 12px;
+  display: inline-block;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-family: var(--sg-font-round);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.7;
 }
 .prio.p1 {
-  color: #f56c6c;
+  background: rgba(243, 167, 163, 0.28);
+  color: var(--sg-coral-deep);
 }
 .prio.p2 {
-  color: #e6a23c;
+  background: rgba(246, 201, 140, 0.32);
+  color: var(--sg-tangerine-deep);
 }
 .prio.p3 {
-  color: #909399;
+  background: rgba(169, 207, 232, 0.3);
+  color: var(--sg-sky-deep);
 }
-.more {
+.plan-src {
+  font-size: 11.5px;
+  color: var(--sg-brown-3);
+}
+.skip-tag {
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: rgba(163, 146, 127, 0.2);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--sg-brown-3);
+}
+
+/* 右侧 */
+.right {
   flex-shrink: 0;
-  color: #909399;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
+.mins {
+  margin-right: 4px;
+  font-size: 12.5px;
+  color: var(--sg-brown-2);
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--sg-brown-3);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.icon-btn:hover {
+  background: rgba(243, 167, 163, 0.2);
+  color: var(--sg-coral-deep);
+}
+
+/* 空态 */
 .empty {
-  background: #fff;
-  border: 1px dashed #dcdfe6;
-  border-radius: 8px;
-  padding: 48px 0;
-  text-align: center;
+  padding: 8px;
 }
-.empty p {
-  margin: 10px 0 0;
-  color: #606266;
-  font-size: 14px;
-}
-.empty .empty-sub {
-  font-size: 12px;
-  color: #909399;
+.empty .sg-empty {
+  padding: 40px 12px;
 }
 </style>
