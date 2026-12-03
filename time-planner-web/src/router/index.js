@@ -32,7 +32,7 @@ const routes = [
         path: 'daily-calendar',
         name: 'daily-calendar',
         component: () => import('../views/DailyCalendarView.vue'),
-        meta: { title: '打卡月历', icon: 'Calendar', permission: 'task:view' }
+        meta: { title: '打卡热力日历', icon: 'Calendar', permission: 'task:view' }
       },
       {
         path: 'study-plan',

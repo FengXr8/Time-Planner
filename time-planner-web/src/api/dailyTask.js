@@ -9,6 +9,10 @@ export const getDailyStats = (date, config = {}) => request.get('/daily-tasks/st
 /** 打卡月历：当月任务明细（month 格式 yyyy-MM） */
 export const getDailyCalendar = (month, config = {}) => request.get('/daily-tasks/calendar', { params: { month }, ...config })
 
+/** 打卡热力日历：当月每日档位 + 汇总（month 格式 yyyy-MM） */
+export const getCheckinSummary = (month, config = {}) =>
+  request.get('/daily-tasks/checkin-summary', { params: { month }, ...config })
+
 /** 新增手工任务 */
 export const createDailyTask = data => request.post('/daily-tasks', data)
 
