@@ -2,6 +2,7 @@ package com.timeplanner.controller;
 
 import com.timeplanner.annotation.RequirePermission;
 import com.timeplanner.common.Result;
+import com.timeplanner.dto.CheckinMonthSummaryVO;
 import com.timeplanner.dto.DailyCalendarVO;
 import com.timeplanner.dto.DailyStatsVO;
 import com.timeplanner.dto.DailyTaskRequest;
@@ -54,6 +55,14 @@ public class DailyTaskController {
     public Result<DailyCalendarVO> calendar(@RequestAttribute("currentUserId") Long userId,
                                             @RequestParam String month) {
         return Result.ok(dailyTaskService.calendar(userId, month));
+    }
+
+    /** 打卡热力日历：当月每日档位 + 本月打卡 / 最长连续 / 累计时长（month 格式 yyyy-MM） */
+    @GetMapping("/checkin-summary")
+    @RequirePermission("task:view")
+    public Result<CheckinMonthSummaryVO> checkinSummary(@RequestAttribute("currentUserId") Long userId,
+                                                        @RequestParam String month) {
+        return Result.ok(dailyTaskService.checkinSummary(userId, month));
     }
 
     /** 新增手工任务 */

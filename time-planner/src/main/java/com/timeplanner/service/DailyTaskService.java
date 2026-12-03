@@ -3,15 +3,19 @@ package com.timeplanner.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.timeplanner.common.BizException;
 import com.timeplanner.dto.*;
+import com.timeplanner.entity.CheckinStat;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.entity.DailyTaskSegment;
+import com.timeplanner.mapper.CheckinStatMapper;
 import com.timeplanner.mapper.DailyTaskMapper;
 import com.timeplanner.mapper.DailyTaskSegmentMapper;
+import com.timeplanner.mapper.TimeBlockMapper;
 import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.mapper.PlanTaskMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -33,19 +37,28 @@ public class DailyTaskService {
 
     private static final int HISTORY_DAYS = 7;
 
+    /** 热力档位分界：完成率 < 50 为少量，< 100 为一般，100 为很棒 */
+    private static final BigDecimal LEVEL_MID = new BigDecimal("50");
+
     private final DailyTaskMapper dailyTaskMapper;
     private final DailyTaskSegmentMapper segmentMapper;
     private final CheckinStatService checkinStatService;
     private final PlanTaskMapper planTaskMapper;
+    private final CheckinStatMapper checkinStatMapper;
+    private final TimeBlockMapper timeBlockMapper;
 
     public DailyTaskService(DailyTaskMapper dailyTaskMapper,
                             DailyTaskSegmentMapper segmentMapper,
                             CheckinStatService checkinStatService,
-                            PlanTaskMapper planTaskMapper) {
+                            PlanTaskMapper planTaskMapper,
+                            CheckinStatMapper checkinStatMapper,
+                            TimeBlockMapper timeBlockMapper) {
         this.dailyTaskMapper = dailyTaskMapper;
         this.segmentMapper = segmentMapper;
         this.checkinStatService = checkinStatService;
         this.planTaskMapper = planTaskMapper;
+        this.checkinStatMapper = checkinStatMapper;
+        this.timeBlockMapper = timeBlockMapper;
     }
 
     // -------------------------------------------------------------------- 查询
@@ -59,15 +72,7 @@ public class DailyTaskService {
 
     /** 打卡月历：当月任务明细。按 spec：不回填 segments。 */
     public DailyCalendarVO calendar(Long userId, String month) {
-        if (month == null || !month.matches("\\d{4}-\\d{2}")) {
-            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
-        }
-        YearMonth ym;
-        try {
-            ym = YearMonth.parse(month);
-        } catch (Exception e) {
-            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
-        }
+        YearMonth ym = parseMonth(month);
 
         List<DailyTaskVO> tasks = dailyTaskMapper.listByRange(userId, ym.atDay(1), ym.atEndOfMonth());
         Map<LocalDate, List<DailyTaskVO>> byDate = new TreeMap<>();
@@ -82,6 +87,69 @@ public class DailyTaskService {
             return day;
         }).toList());
         return vo;
+    }
+
+    /**
+     * 打卡热力日历：当月每日档位 + 汇总。
+     * days 直接读 checkin_stat 月度快照（该表只保留有任务的日子），未来日期不会产生快照；
+     * summary 的长连续与累计时长均为全历史口径，聚合下推到 SQL。
+     */
+    public CheckinMonthSummaryVO checkinSummary(Long userId, String month) {
+        YearMonth ym = parseMonth(month);
+        List<CheckinStat> rows = checkinStatMapper.selectMonthStats(userId, ym.atDay(1), ym.atEndOfMonth());
+
+        List<CheckinMonthSummaryVO.DaySummary> days = rows.stream().map(row -> {
+            CheckinMonthSummaryVO.DaySummary day = new CheckinMonthSummaryVO.DaySummary();
+            day.setDate(row.getStatDate());
+            day.setTotalCount(row.getTotalCount());
+            day.setDoneCount(row.getDoneCount());
+            day.setCompletionRate(row.getCompletionRate());
+            day.setLevel(levelOf(row.getDoneCount(), row.getCompletionRate()));
+            return day;
+        }).toList();
+
+        Integer longest = checkinStatMapper.selectMaxStreakEver(userId);
+        Integer total = timeBlockMapper.selectTotalMinutes(userId);
+
+        CheckinMonthSummaryVO.Summary summary = new CheckinMonthSummaryVO.Summary();
+        summary.setCheckinDays((int) rows.stream()
+                .filter(r -> r.getDoneCount() != null && r.getDoneCount() > 0)
+                .count());
+        summary.setLongestStreak(longest == null ? 0 : longest);
+        summary.setTotalMinutes(total == null ? 0 : total);
+
+        CheckinMonthSummaryVO vo = new CheckinMonthSummaryVO();
+        vo.setMonth(month);
+        vo.setDays(days);
+        vo.setSummary(summary);
+        return vo;
+    }
+
+    /** 解析 yyyy-MM 月份参数，非法格式统一抛 1009 */
+    private YearMonth parseMonth(String month) {
+        if (month == null || !month.matches("\\d{4}-\\d{2}")) {
+            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
+        }
+        try {
+            return YearMonth.parse(month);
+        } catch (Exception e) {
+            throw new BizException(1009, "月份参数不合法，格式应为 yyyy-MM");
+        }
+    }
+
+    /** 热力档位：done=0 → 0；rate<50 → 1；rate<100 → 2；rate=100 → 3 */
+    private int levelOf(Integer doneCount, BigDecimal rate) {
+        if (doneCount == null || doneCount == 0) {
+            return 0;
+        }
+        BigDecimal r = rate == null ? BigDecimal.ZERO : rate;
+        if (r.compareTo(LEVEL_MID) < 0) {
+            return 1;
+        }
+        if (r.compareTo(BigDecimal.valueOf(100)) < 0) {
+            return 2;
+        }
+        return 3;
     }
 
     // -------------------------------------------------------------------- 新增手工任务

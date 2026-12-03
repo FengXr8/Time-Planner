@@ -1,14 +1,18 @@
 package com.timeplanner.service;
 
 import com.timeplanner.common.BizException;
+import com.timeplanner.dto.CheckinMonthSummaryVO;
 import com.timeplanner.dto.DailyDayStatVO;
 import com.timeplanner.dto.DailyStatsVO;
 import com.timeplanner.dto.DailyTaskRequest;
 import com.timeplanner.dto.DailyTaskVO;
+import com.timeplanner.entity.CheckinStat;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.entity.DailyTaskSegment;
+import com.timeplanner.mapper.CheckinStatMapper;
 import com.timeplanner.mapper.DailyTaskMapper;
 import com.timeplanner.mapper.DailyTaskSegmentMapper;
+import com.timeplanner.mapper.TimeBlockMapper;
 import com.timeplanner.plan.entity.PlanTask;
 import com.timeplanner.plan.mapper.PlanTaskMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -67,6 +71,12 @@ class DailyTaskServiceTest {
 
     @Mock
     private PlanTaskMapper planTaskMapper;
+
+    @Mock
+    private CheckinStatMapper checkinStatMapper;
+
+    @Mock
+    private TimeBlockMapper timeBlockMapper;
 
     @InjectMocks
     private DailyTaskService service;
@@ -529,7 +539,98 @@ class DailyTaskServiceTest {
         assertThat(list.get(1).getSegments()).isEmpty();
     }
 
+    // ==============================================================
+    // 打卡热力日历 checkin-summary
+    // ==============================================================
+
+    @Test
+    @DisplayName("热力档位边界：done=0 → 0；49.99 → 1；50 → 2；99.99 → 2；100 → 3")
+    void checkinSummaryLevelBoundaries() {
+        LocalDate base = LocalDate.of(2026, 12, 1);
+        when(checkinStatMapper.selectMonthStats(USER_ID, base.withDayOfMonth(1), base.withDayOfMonth(31)))
+                .thenReturn(List.of(
+                        stat(base, 2, 0, "0.00", 0),
+                        stat(base.plusDays(1), 2, 1, "49.99", 0),
+                        stat(base.plusDays(2), 2, 1, "50.00", 0),
+                        stat(base.plusDays(3), 2, 1, "99.99", 0),
+                        stat(base.plusDays(4), 2, 2, "100.00", 1)
+                ));
+        when(checkinStatMapper.selectMaxStreakEver(USER_ID)).thenReturn(5);
+        when(timeBlockMapper.selectTotalMinutes(USER_ID)).thenReturn(120);
+
+        CheckinMonthSummaryVO vo = service.checkinSummary(USER_ID, "2026-12");
+
+        List<Integer> levels = vo.getDays().stream()
+                .map(CheckinMonthSummaryVO.DaySummary::getLevel).toList();
+        assertThat(levels).containsExactly(0, 1, 2, 2, 3);
+        assertThat(vo.getDays().get(0).getCompletionRate()).isEqualByComparingTo("0.00");
+        verify(timeBlockMapper).selectTotalMinutes(USER_ID);
+    }
+
+    @Test
+    @DisplayName("checkinDays 只数 done_count>0；longestStreak 取全历史 max；totalMinutes 取聚合值")
+    void checkinSummaryAggregates() {
+        LocalDate base = LocalDate.of(2026, 12, 1);
+        when(checkinStatMapper.selectMonthStats(USER_ID, base.withDayOfMonth(1), base.withDayOfMonth(31)))
+                .thenReturn(List.of(
+                        stat(base, 3, 0, "0.00", 0),
+                        stat(base.plusDays(1), 3, 2, "66.67", 0),
+                        stat(base.plusDays(2), 1, 1, "100.00", 1),
+                        stat(base.plusDays(3), 2, 0, "0.00", 0)
+                ));
+        when(checkinStatMapper.selectMaxStreakEver(USER_ID)).thenReturn(12);
+        when(timeBlockMapper.selectTotalMinutes(USER_ID)).thenReturn(456);
+
+        CheckinMonthSummaryVO vo = service.checkinSummary(USER_ID, "2026-12");
+
+        assertThat(vo.getMonth()).isEqualTo("2026-12");
+        assertThat(vo.getSummary().getCheckinDays()).isEqualTo(2);
+        assertThat(vo.getSummary().getLongestStreak()).isEqualTo(12);
+        assertThat(vo.getSummary().getTotalMinutes()).isEqualTo(456);
+    }
+
+    @Test
+    @DisplayName("空月份：days 为空列表，summary 全 0")
+    void checkinSummaryEmptyMonth() {
+        when(checkinStatMapper.selectMonthStats(USER_ID,
+                LocalDate.of(2026, 2, 1), LocalDate.of(2026, 2, 28))).thenReturn(List.of());
+        when(checkinStatMapper.selectMaxStreakEver(USER_ID)).thenReturn(0);
+        when(timeBlockMapper.selectTotalMinutes(USER_ID)).thenReturn(0);
+
+        CheckinMonthSummaryVO vo = service.checkinSummary(USER_ID, "2026-02");
+
+        assertThat(vo.getDays()).isEmpty();
+        assertThat(vo.getSummary().getCheckinDays()).isZero();
+        assertThat(vo.getSummary().getLongestStreak()).isZero();
+        assertThat(vo.getSummary().getTotalMinutes()).isZero();
+    }
+
+    @Test
+    @DisplayName("月份格式非法（2026/12、2026-13）→ 1009")
+    void checkinSummaryRejectsIllegalMonth() {
+        assertThatThrownBy(() -> service.checkinSummary(USER_ID, "2026/12"))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1009));
+
+        assertThatThrownBy(() -> service.checkinSummary(USER_ID, "2026-13"))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(1009));
+    }
+
     // ---------- 内部辅助 ----------
+
+    private CheckinStat stat(LocalDate date, int total, int done, String rate, int streak) {
+        CheckinStat row = new CheckinStat();
+        row.setUserId(USER_ID);
+        row.setStatDate(date);
+        row.setTotalCount(total);
+        row.setDoneCount(done);
+        row.setSkippedCount(0);
+        row.setCompletionRate(new BigDecimal(rate));
+        row.setSuccess(done == total ? 1 : 0);
+        row.setStreak(streak);
+        return row;
+    }
 
     private DailyTaskSegment segment(Long id, Long taskId, int seq, int estMinutes, String status, LocalDateTime completedAt) {
         DailyTaskSegment seg = new DailyTaskSegment();
