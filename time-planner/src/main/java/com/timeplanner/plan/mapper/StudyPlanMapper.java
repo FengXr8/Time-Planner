@@ -1,12 +1,46 @@
 package com.timeplanner.plan.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.timeplanner.plan.dto.RecentDispatchVO;
 import com.timeplanner.plan.entity.StudyPlan;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 public interface StudyPlanMapper extends BaseMapper<StudyPlan> {
+
+    /**
+     * 最近一次调度结果（学习计划页横幅，一条 SQL，禁止全量拉取）：
+     * 1) 最近一条 replan_log（join study_plan 取标题并按当前用户过滤），含 toVersion / taskCount；
+     * 2) 无 replan_log 时，取最近确认（CONFIRMED 且 current_version>0，按 updated_at 最新）的计划；
+     * 3) 都没有则返回 null。ord 列仅用于 UNION 内排序，不映射到 VO。
+     */
+    @Select("""
+            SELECT * FROM (
+              SELECT sp.title AS planTitle, rl.to_version AS toVersion,
+                     rl.result_dispensed_count AS taskCount, rl.created_at AS createdAt,
+                     1 AS ord
+                FROM replan_log rl
+                JOIN study_plan sp ON sp.id = rl.plan_id
+               WHERE sp.user_id = #{userId} AND sp.deleted = 0
+               ORDER BY rl.created_at DESC
+               LIMIT 1
+            ) x
+            UNION ALL
+            SELECT * FROM (
+              SELECT sp.title AS planTitle, NULL AS toVersion,
+                     NULL AS taskCount, sp.updated_at AS createdAt,
+                     2 AS ord
+                FROM study_plan sp
+               WHERE sp.user_id = #{userId} AND sp.deleted = 0
+                 AND sp.status = 'CONFIRMED' AND sp.current_version > 0
+               ORDER BY sp.updated_at DESC
+               LIMIT 1
+            ) y
+            ORDER BY ord ASC
+            LIMIT 1
+            """)
+    RecentDispatchVO selectRecentDispatch(@Param("userId") Long userId);
 
     /**
      * 确认下发前加行锁（模块 E 幂等第二层）

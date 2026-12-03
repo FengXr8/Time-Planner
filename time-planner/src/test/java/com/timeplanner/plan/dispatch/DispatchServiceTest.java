@@ -265,6 +265,42 @@ class DispatchServiceTest {
     }
 
     @Test
+    @DisplayName("进度：nextTaskTitle 取最早未来未完成任务，无则已全部完成/待下发/空")
+    void progressNextTaskTitle() {
+        StudyPlan plan = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));
+
+        // 1) 有未来未完成：取今天及以后最早的 DISPENSED（过去的 DISPENSED 与 DONE 都不算）
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+                titledTask(1L, "过去任务", PlanTask.STATUS_DISPENSED, today.minusDays(1)),
+                titledTask(2L, "今天任务", PlanTask.STATUS_DISPENSED, today),
+                titledTask(3L, "明天任务", PlanTask.STATUS_DISPENSED, today.plusDays(1)),
+                titledTask(4L, "已完成", PlanTask.STATUS_DONE, today)));
+        assertThat(service.progress(plan).nextTaskTitle()).isEqualTo("今天任务");
+
+        // 2) 只剩已完成（无未来 DISPENSED，但有已下发记录）→ 已全部完成
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+                titledTask(1L, "已完成A", PlanTask.STATUS_DONE, today.minusDays(2)),
+                titledTask(2L, "已完成B", PlanTask.STATUS_DONE, today)));
+        assertThat(service.progress(plan).nextTaskTitle()).isEqualTo("已全部完成");
+
+        // 3) 无任何已下发任务 → 待下发
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of(
+                titledTask(1L, "待排", PlanTask.STATUS_PENDING, null),
+                titledTask(2L, "延期", PlanTask.STATUS_DELAYED, null)));
+        assertThat(service.progress(plan).nextTaskTitle()).isEqualTo("待下发");
+
+        // 4) 计划无任务 → 其余空（null）
+        when(planTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(List.of());
+        assertThat(service.progress(plan).nextTaskTitle()).isNull();
+    }
+
+    private PlanTask titledTask(Long id, String title, String status, LocalDate date) {
+        PlanTask task = statusTask(id, status, date);
+        task.setTitle(title);
+        return task;
+    }
+
+    @Test
     @DisplayName("R3 重新排期：延期任务回待排后重新装填，状态保持 CONFIRMED")
     void redispatchResetsDelayedTasks() {
         StudyPlan confirmed = plan(StudyPlan.STATUS_CONFIRMED, today.plusDays(30));

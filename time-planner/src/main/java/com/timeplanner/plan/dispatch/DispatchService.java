@@ -24,6 +24,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -205,7 +206,33 @@ public class DispatchService {
         BigDecimal rate = dispensed == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(done).multiply(BigDecimal.valueOf(100))
                         .divide(BigDecimal.valueOf(dispensed), 2, RoundingMode.HALF_UP);
-        return new PlanProgressVO(tasks.size(), dispensed, done, delayed, pending, rate, first, last);
+        return new PlanProgressVO(tasks.size(), dispensed, done, delayed, pending, rate, first, last,
+                resolveNextTaskTitle(tasks));
+    }
+
+    /**
+     * 下一项未完成任务标题：
+     * 取已下发（DISPENSED，状态非 DONE）且 dispensed_date 最早并 >= 今天的一条；
+     * 若无未来未完成任务：存在任意已下发（含 DONE，有 dispensed_date）→「已全部完成」，
+     * 无任何已下发任务 →「待下发」；计划无任务时返回 null（其余空）。
+     */
+    private String resolveNextTaskTitle(List<PlanTask> tasks) {
+        if (tasks == null || tasks.isEmpty()) {
+            return null;
+        }
+        LocalDate today = LocalDate.now();
+        PlanTask next = tasks.stream()
+                .filter(t -> PlanTask.STATUS_DISPENSED.equals(t.getStatus()))
+                .filter(t -> t.getDispensedDate() != null && !t.getDispensedDate().isBefore(today))
+                .min(Comparator.comparing(PlanTask::getDispensedDate))
+                .orElse(null);
+        if (next != null) {
+            return next.getTitle();
+        }
+        if (tasks.stream().anyMatch(t -> t.getDispensedDate() != null)) {
+            return "已全部完成";
+        }
+        return "待下发";
     }
 
     /** 下发预览（dry-run，不写库）：同一套装填算法，只返回日负荷与延期预判 */

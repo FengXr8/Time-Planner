@@ -8,6 +8,7 @@ import com.timeplanner.plan.dto.PlanParamsUpdateRequest;
 import com.timeplanner.plan.dto.PlanScheduleVO;
 import com.timeplanner.plan.dto.PlanTreeUpdateRequest;
 import com.timeplanner.plan.dto.PlanVO;
+import com.timeplanner.plan.dto.RecentDispatchVO;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
 import com.timeplanner.plan.dispatch.dto.PlanProgressVO;
@@ -83,6 +84,16 @@ public class StudyPlanController {
     public Result<PlanProgressVO> progress(@RequestAttribute("currentUserId") Long userId,
                                            @PathVariable Long id) {
         return Result.ok(studyPlanService.progress(userId, id));
+    }
+
+    /**
+     * 最近一次调度结果（学习计划页底部横幅）：优先最近 replan_log，兜底最近确认计划，都无返回 null。
+     * 一条 SQL 完成，禁止全量拉取。
+     */
+    @GetMapping("/recent-dispatch")
+    @RequirePermission("plan:view")
+    public Result<RecentDispatchVO> recentDispatch(@RequestAttribute("currentUserId") Long userId) {
+        return Result.ok(studyPlanService.recentDispatch(userId));
     }
 
     /** 执行情况排期明细：当前版本逐日分组 + 延期/待排单列（只读） */

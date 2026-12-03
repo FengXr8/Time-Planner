@@ -6,6 +6,9 @@ export const createPlan = data => request.post('/plans', data)
 /** 我的计划列表（config 可透传 silentError 等可选项） */
 export const listPlans = (config = {}) => request.get('/plans', config)
 
+/** 最近一次调度结果（学习计划页底部横幅）：replan_log 优先 / 确认计划兜底 / 都无返回 null */
+export const getRecentDispatch = (config = {}) => request.get('/plans/recent-dispatch', config)
+
 /** 计划详情（生成中 2s 轮询复用本接口） */
 export const getPlan = id => request.get(`/plans/${id}`)
 

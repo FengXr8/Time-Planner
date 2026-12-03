@@ -387,6 +387,14 @@ public class StudyPlanService {
     }
 
     /**
+     * 最近一次调度结果（学习计划页底部横幅）：
+     * 一条 SQL 在 Mapper 内完成，优先最近 replan_log，兜底最近确认计划，都无返回 null。
+     */
+    public RecentDispatchVO recentDispatch(Long userId) {
+        return studyPlanMapper.selectRecentDispatch(userId);
+    }
+
+    /**
      * 执行情况排期明细（只读）：一次查询当前版本全量任务后内存分流。
      * DISPENSED/DONE 按 dispensedDate 升序分组；DELAYED/PENDING 单列。
      */

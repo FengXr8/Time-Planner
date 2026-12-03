@@ -379,6 +379,19 @@
 - 定位为**调度扩展点已预留**，实际的“计划任务按日下发”在模块 E 接入后替换实现
 - 模块 C **不提供**手动触发 dispatch 的 HTTP 接口，避免普通用户形成越权入口
 
+### 4.7 模块 E 计划侧接口同步（学习计划页）
+
+学习计划页（拾光风列表模式）消费下列两处计划侧接口变更，与模块 C 的每日清单 / 日历数据并列展示：
+
+1. `PlanProgressVO` 追加字段 `nextTaskTitle`（`String`，可空）
+   - 取该计划已下发（`DISPENSED`，且 `status != DONE`）任务中 `dispensed_date` 最早且 `>= 今天` 的一条标题；
+   - 若无未来未完成任务：存在已下发任务 → `已全部完成`，无任何已下发任务 → `待下发`，计划无任务 → `null`；
+   - 用于学习计划卡片「下一项任务：xxx」展示，`GENERATING / DRAFT / FAILED` 状态卡片不显示该字段。
+2. 新增 `GET /api/plans/recent-dispatch`（权限 `plan:view`）
+   - 一条 SQL（`UNION ALL` 各 `LIMIT 1`，禁止全量拉取）：优先最近一条 `replan_log`（join `study_plan.title` 按当前用户过滤），返回 `{ planTitle, toVersion, taskCount(result_dispensed_count), createdAt }`；
+   - 无 `replan_log` 时兜底最近确认（`CONFIRMED` 且 `current_version > 0`，按 `updated_at` 最新）的计划，返回 `{ planTitle, taskCount: null, createdAt }`；
+   - 都没有返回 `null`，前端据此隐藏底部「最近调度结果」横幅。
+
 ---
 
 ## 5. 调用示例
@@ -761,3 +774,4 @@ sequenceDiagram
 | 2026-10-30 | 补记关联改存 `time_block.source`（`task:{id}`），备注只保留「打卡补记：内容」，备注中不再出现任务 ID |
 | 2026-10-30 | 后端新增二次校验：带 `taskId` 的补记若 `endTime` 晚于当前时刻返回 1001 |
 | 2026-12-03 | 新增 `GET /api/daily-tasks/checkin-summary`：打卡热力日历月度档位 + 本月打卡 / 最长连续 / 累计时长汇总 |
+| 2026-12-03 | 计划侧同步（4.7）：`PlanProgressVO` 追加 `nextTaskTitle`；新增 `GET /api/plans/recent-dispatch`（一条 SQL，replan_log 优先 / 确认计划兜底 / 无则 null） |
