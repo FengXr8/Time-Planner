@@ -24,7 +24,7 @@
             value-format="YYYY-MM"
             :clearable="false"
             :editable="false"
-            popper-class="sg-month-popper"
+            popper-class="sg-date-popper"
           />
         </div>
       </div>
@@ -792,48 +792,101 @@ onMounted(() => {
 </style>
 
 <style>
-/* 月份选择弹层：奶油纸纹 + 珊瑚粉选中（teleport 到 body，需全局样式） */
-.sg-month-popper.el-popper {
+/* 年月选择弹层：复用任务待办页的 sg-date-popper（奶油纸纹 + 珊瑚粉选中） */
+.sg-date-popper.el-popper {
   padding: 0;
+  background-color: rgba(255, 251, 244, 0.96);
+  background-image: radial-gradient(circle at 18% 12%, rgba(243, 167, 163, 0.09), transparent 52%),
+    radial-gradient(circle at 84% 88%, rgba(169, 207, 232, 0.09), transparent 55%);
   border: 1.5px solid rgba(91, 70, 54, 0.12);
   border-radius: 18px;
-  background: rgba(255, 251, 244, 0.97);
   box-shadow: 0 14px 34px rgba(120, 90, 60, 0.18);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   font-family: var(--sg-font);
 }
-.sg-month-popper.el-popper .el-popper__arrow::before {
+.sg-date-popper .el-popper__arrow::before {
+  background: rgba(255, 251, 244, 0.96);
   border: 1.5px solid rgba(91, 70, 54, 0.12);
-  background: rgba(255, 251, 244, 0.97);
 }
-.sg-month-popper .el-picker-panel {
+.sg-date-popper .el-picker-panel {
+  position: relative;
+  overflow: hidden;
   border: none;
   border-radius: 18px;
   background: transparent;
   color: var(--sg-brown);
   font-family: var(--sg-font);
 }
-.sg-month-popper .el-date-picker__header {
-  margin: 10px 6px 4px;
+/* 角落樱花贴纸（内联 SVG，不新增图片文件） */
+.sg-date-popper .el-picker-panel::before,
+.sg-date-popper .el-picker-panel::after {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: contain;
 }
-.sg-month-popper .el-date-picker__header-label {
+.sg-date-popper .el-picker-panel::before {
+  left: 6px;
+  bottom: 6px;
+  width: 24px;
+  height: 24px;
+  opacity: 0.35;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='%23f3a7a3'%3E%3Ccircle cx='20' cy='11' r='5.6'/%3E%3Ccircle cx='28.5' cy='17' r='5.6'/%3E%3Ccircle cx='25.3' cy='27' r='5.6'/%3E%3Ccircle cx='14.7' cy='27' r='5.6'/%3E%3Ccircle cx='11.5' cy='17' r='5.6'/%3E%3C/g%3E%3Ccircle cx='20' cy='20' r='3.2' fill='%23f6c98c'/%3E%3C/svg%3E");
+}
+.sg-date-popper .el-picker-panel::after {
+  right: 8px;
+  top: 6px;
+  width: 30px;
+  height: 30px;
+  opacity: 0.32;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M6 34c6-2 9-7 12-12' fill='none' stroke='%239cc9a8' stroke-width='1.6' stroke-linecap='round'/%3E%3Cg fill='%23f8cdbc'%3E%3Ccircle cx='26' cy='12' r='4.4'/%3E%3Ccircle cx='32' cy='16.5' r='4.4'/%3E%3Ccircle cx='30' cy='23.5' r='4.4'/%3E%3Ccircle cx='22' cy='23.5' r='4.4'/%3E%3Ccircle cx='20' cy='16.5' r='4.4'/%3E%3C/g%3E%3Ccircle cx='26' cy='18' r='2.6' fill='%23f3a7a3'/%3E%3C/svg%3E");
+}
+.sg-date-popper .el-picker-panel__body {
+  position: relative;
+  z-index: 1;
+  padding: 2px 10px 10px;
+}
+.sg-date-popper .el-date-picker__header {
+  margin: 10px 4px 2px;
+  padding: 0 2px;
+}
+.sg-date-popper .el-date-picker__header-label {
   font-family: var(--sg-font-round);
   font-size: 14px;
   font-weight: 700;
   color: var(--sg-brown);
 }
-.sg-month-popper .el-date-picker__header-label:hover {
+.sg-date-popper .el-date-picker__header-label:hover {
   color: var(--sg-coral-deep);
 }
-.sg-month-popper .el-picker-panel__icon-btn {
+.sg-date-popper .el-picker-panel__icon-btn {
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
   color: #b08a6b;
+  border-radius: 10px;
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.sg-month-popper .el-picker-panel__icon-btn:hover {
+.sg-date-popper .el-picker-panel__icon-btn:hover {
   color: var(--sg-coral-deep);
+  background: rgba(243, 167, 163, 0.2);
 }
-.sg-month-popper .el-month-table td {
+.sg-date-popper .el-picker-panel__icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+/* 年/月面板：共用同一套珊瑚粉选中语义（ElPlus 格子实为 el-date-table-cell__text） */
+.sg-date-popper :is(.el-month-table, .el-year-table) td {
   padding: 4px 0;
 }
-.sg-month-popper .el-month-table td .cell {
+.sg-date-popper :is(.el-month-table, .el-year-table) td .el-date-table-cell {
+  height: 36px;
+  padding: 0;
+}
+.sg-date-popper :is(.el-month-table, .el-year-table) td .el-date-table-cell__text {
   width: 52px;
   height: 34px;
   line-height: 34px;
@@ -841,22 +894,28 @@ onMounted(() => {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--sg-brown);
+  transition: background 0.15s ease, color 0.15s ease;
 }
-.sg-month-popper .el-month-table td .cell:hover {
+.sg-date-popper :is(.el-month-table, .el-year-table) td .el-date-table-cell__text:hover {
   color: var(--sg-brown);
   background: rgba(243, 167, 163, 0.24);
 }
-.sg-month-popper .el-month-table td.today .cell {
-  color: var(--sg-coral-deep);
-  font-weight: 700;
-  border: 1.5px solid var(--sg-coral-deep);
+.sg-date-popper :is(.el-month-table, .el-year-table) td.disabled .el-date-table-cell__text {
+  color: #ddd2c6;
   background: transparent;
 }
-.sg-month-popper .el-month-table td.current .cell {
-  color: #fff;
+.sg-date-popper :is(.el-month-table, .el-year-table) td.today .el-date-table-cell__text {
   font-weight: 700;
-  border: none;
+  color: #fff;
   background: var(--sg-coral-deep);
-  box-shadow: 0 4px 12px rgba(232, 141, 136, 0.34);
+  box-shadow: 0 4px 12px rgba(232, 141, 136, 0.34), 0 0 0 4px rgba(243, 167, 163, 0.16);
+}
+.sg-date-popper :is(.el-month-table, .el-year-table) td.current:not(.today):not(.disabled) .el-date-table-cell__text {
+  box-sizing: border-box;
+  font-weight: 700;
+  color: var(--sg-brown);
+  background: transparent;
+  border: 1.5px solid var(--sg-coral-deep);
+  box-shadow: 0 0 0 3px rgba(243, 167, 163, 0.14);
 }
 </style>
