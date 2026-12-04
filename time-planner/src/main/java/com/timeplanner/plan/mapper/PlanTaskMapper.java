@@ -26,6 +26,12 @@ public interface PlanTaskMapper extends BaseMapper<PlanTask> {
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insertReplanTask(PlanTask task);
 
+    /** 手动清单计划打卡/撤销：显式写 completed_at，保证撤销时能把列置 NULL（updateById 会跳过 null） */
+    @Update("UPDATE plan_task SET status = #{status}, completed_at = #{completedAt} WHERE id = #{id}")
+    int updateManualCheckin(@Param("id") Long id,
+                            @Param("status") String status,
+                            @Param("completedAt") java.time.LocalDateTime completedAt);
+
     /** 打卡回流：仅活动投影可回写（已 ARCHIVED 的历史版本任务禁止改回活动状态） */
     @Update("UPDATE plan_task SET status = #{status} WHERE id = #{id} AND status IN ('DISPENSED','DONE')")
     int updateStatusByDailyTask(@Param("id") Long id, @Param("status") String status);

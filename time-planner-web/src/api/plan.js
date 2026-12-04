@@ -61,3 +61,20 @@ export const copyPlan = id => request.post(`/plans/${id}/copy`)
 
 /** 执行情况排期明细：逐日分组任务 + 延期/待排 */
 export const getPlanSchedule = id => request.get(`/plans/${id}/schedule`)
+
+// ---------------------------------------------------------------------------
+// 手动清单计划（第三种形态）：不预先下发，打卡时才投影一条已完成的 daily_task
+// ---------------------------------------------------------------------------
+
+/** 创建手动清单计划：直接落 DRAFT，不触发生成线程池、不预先排期 */
+export const createManualPlan = data => request.post('/plans/manual', data)
+
+/** 确认手动清单计划：DRAFT → CONFIRMED，只改状态，不预先下发（幂等） */
+export const confirmManualPlan = id => request.post(`/plans/${id}/confirm-manual`)
+
+/** 增量同步阶段/任务树：带 id 更新、无 id 新增，删除走 removePhaseIds/removeTaskIds */
+export const updateManualTree = (id, data) => request.put(`/plans/${id}/manual-tree`, data)
+
+/** 打卡 / 撤销 / 补记：status=DONE|PENDING，completedAt=yyyy-MM-dd HH:mm:ss（可空取 now） */
+export const checkinPlanTask = (id, taskId, data) =>
+  request.put(`/plans/${id}/tasks/${taskId}/checkin`, data)

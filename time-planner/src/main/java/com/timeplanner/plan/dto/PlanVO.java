@@ -23,6 +23,7 @@ public class PlanVO {
     private List<String> subjects;
     private String status;
     private String generator;
+    private String createMode;
     private Integer currentVersion;
     private LocalDateTime createdAt;
     private Boolean llmEnabled;   // 系统是否配置为 LLM 模式：true=在线(降级时显警告)，false=离线(中性提示)
@@ -40,6 +41,7 @@ public class PlanVO {
         vo.setSubjects(p.getSubjects());
         vo.setStatus(p.getStatus());
         vo.setGenerator(p.getGenerator());
+        vo.setCreateMode(p.getCreateMode());
         vo.setCurrentVersion(p.getCurrentVersion());
         vo.setCreatedAt(p.getCreatedAt());
         return vo;
@@ -67,6 +69,8 @@ public class PlanVO {
     public void setStatus(String status) { this.status = status; }
     public String getGenerator() { return generator; }
     public void setGenerator(String generator) { this.generator = generator; }
+    public String getCreateMode() { return createMode; }
+    public void setCreateMode(String createMode) { this.createMode = createMode; }
     public Integer getCurrentVersion() { return currentVersion; }
     public void setCurrentVersion(Integer currentVersion) { this.currentVersion = currentVersion; }
     public LocalDateTime getCreatedAt() { return createdAt; }

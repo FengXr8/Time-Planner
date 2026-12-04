@@ -42,6 +42,7 @@ public class PlanDetailVO extends PlanVO {
         private Integer estMinutes;
         private Integer priority;
         private String status;
+        private java.time.LocalDateTime completedAt;
 
         public Long getId() { return id; }
         public void setId(Long id) { this.id = id; }
@@ -57,5 +58,7 @@ public class PlanDetailVO extends PlanVO {
         public void setPriority(Integer priority) { this.priority = priority; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
+        public java.time.LocalDateTime getCompletedAt() { return completedAt; }
+        public void setCompletedAt(java.time.LocalDateTime completedAt) { this.completedAt = completedAt; }
     }
 }

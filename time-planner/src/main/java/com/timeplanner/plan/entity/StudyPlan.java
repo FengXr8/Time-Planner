@@ -36,6 +36,11 @@ public class StudyPlan {
     public static final String GENERATOR_LLM = "LLM";
     public static final String GENERATOR_RULE = "RULE";
 
+    /** 创建形态：AI 生成（表单/对话两条链路） */
+    public static final String CREATE_MODE_AI_GENERATED = "AI_GENERATED";
+    /** 创建形态：用户手填目标 + 阶段任务，不预先下发排期 */
+    public static final String CREATE_MODE_MANUAL = "MANUAL";
+
     @TableId(type = IdType.AUTO)
     private Long id;
 
@@ -77,8 +82,11 @@ public class StudyPlan {
     /** 状态机 */
     private String status;
 
-    /** 实际生成者：LLM / RULE */
+    /** 实际生成者：LLM / RULE / MANUAL */
     private String generator;
+
+    /** 创建形态：AI_GENERATED / MANUAL */
+    private String createMode;
 
     /** 当前生效版本（重排确认后 +1） */
     private Integer currentVersion;

@@ -22,6 +22,7 @@ import com.timeplanner.plan.replan.dto.ReplanResultVO;
 import com.timeplanner.plan.replan.dto.ReplanVersionVO;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import com.timeplanner.plan.replan.service.ReplanService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -166,6 +167,7 @@ public class StudyPlanService {
         vo.setSubjects(base.getSubjects());
         vo.setStatus(base.getStatus());
         vo.setGenerator(base.getGenerator());
+        vo.setCreateMode(base.getCreateMode());
         vo.setCurrentVersion(base.getCurrentVersion());
         vo.setCreatedAt(base.getCreatedAt());
         vo.setReferenceMaterial(plan.getReferenceMaterial());
@@ -187,6 +189,7 @@ public class StudyPlanService {
                 tvo.setEstMinutes(t.getEstMinutes());
                 tvo.setPriority(t.getPriority());
                 tvo.setStatus(t.getStatus());
+                tvo.setCompletedAt(t.getCompletedAt());
                 return tvo;
             }).toList());
             return pvo;
@@ -381,9 +384,37 @@ public class StudyPlanService {
         return create(userId, req);
     }
 
-    /** 进度统计（模块 F 前置） */
+    /** 进度统计（模块 F 前置）：手动清单计划不预先下发，按 plan_task 的 DONE/总数 计口径 */
     public PlanProgressVO progress(Long userId, Long id) {
-        return dispatchService.progress(getOwned(userId, id));
+        StudyPlan plan = getOwned(userId, id);
+        if (StudyPlan.CREATE_MODE_MANUAL.equals(plan.getCreateMode())) {
+            return manualProgress(plan);
+        }
+        return dispatchService.progress(plan);
+    }
+
+    /**
+     * 手动清单计划口径：totalTasks=当前版本非 ARCHIVED 任务数，doneCount=DONE 数，
+     * dispensedCount 取 totalTasks（未预先下发，但详情页"已完成 X / Y 项任务"需要 Y=总数），
+     * completionRate=done/total*100（2 位小数），nextTaskTitle=第一条 PENDING 标题。
+     */
+    private PlanProgressVO manualProgress(StudyPlan plan) {
+        List<PlanTask> tasks = planTaskMapper.selectList(new QueryWrapper<PlanTask>()
+                .eq("plan_id", plan.getId())
+                .eq("version", plan.getCurrentVersion())
+                .ne("status", PlanTask.STATUS_ARCHIVED));
+        int total = tasks.size();
+        int done = (int) tasks.stream().filter(t -> PlanTask.STATUS_DONE.equals(t.getStatus())).count();
+        int delayed = (int) tasks.stream().filter(t -> PlanTask.STATUS_DELAYED.equals(t.getStatus())).count();
+        int pending = (int) tasks.stream().filter(t -> PlanTask.STATUS_PENDING.equals(t.getStatus())).count();
+        BigDecimal rate = total == 0 ? BigDecimal.ZERO
+                : BigDecimal.valueOf(done).multiply(BigDecimal.valueOf(100))
+                        .divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP);
+        String nextTaskTitle = tasks.stream()
+                .filter(t -> PlanTask.STATUS_PENDING.equals(t.getStatus()))
+                .map(PlanTask::getTitle)
+                .findFirst().orElse(null);
+        return new PlanProgressVO(total, total, done, delayed, pending, rate, null, null, nextTaskTitle);
     }
 
     /**

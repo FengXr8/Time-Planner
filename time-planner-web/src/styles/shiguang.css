@@ -172,3 +172,390 @@
     opacity: 0;
   }
 }
+
+/* ============ Element Plus 选择器统一风格（对齐日历选择器：奶油纸纹 + 珊瑚粉选中） ============ */
+/* 触发器：下拉框 / 日期时间选择器 */
+.el-select__wrapper,
+.el-date-editor .el-input__wrapper {
+  border-radius: 14px;
+  background-color: rgba(255, 251, 244, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(91, 70, 54, 0.14) inset;
+  font-family: var(--sg-font-round);
+  transition: box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.el-select__wrapper:hover,
+.el-date-editor .el-input__wrapper:hover {
+  background-color: rgba(255, 251, 244, 0.95);
+  box-shadow: 0 0 0 1.5px rgba(91, 70, 54, 0.26) inset;
+}
+
+.el-select__wrapper.is-focused,
+.el-date-editor .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1.5px var(--sg-coral-deep) inset;
+}
+
+/* 弹层外壳：下拉选择 + 日期/时间选择 */
+.el-select__popper.el-popper,
+.el-picker__popper.el-popper {
+  padding: 4px;
+  border: 1.5px solid rgba(91, 70, 54, 0.12) !important;
+  border-radius: 18px !important;
+  background-color: rgba(255, 251, 244, 0.96) !important;
+  background-image: radial-gradient(circle at 18% 12%, rgba(243, 167, 163, 0.09), transparent 52%),
+    radial-gradient(circle at 84% 88%, rgba(169, 207, 232, 0.09), transparent 55%) !important;
+  box-shadow: 0 14px 34px rgba(120, 90, 60, 0.18) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--sg-font);
+}
+
+.el-select__popper .el-popper__arrow::before,
+.el-picker__popper .el-popper__arrow::before {
+  background: rgba(255, 251, 244, 0.96);
+  border: 1.5px solid rgba(91, 70, 54, 0.12);
+}
+
+/* 下拉选项 */
+.el-select__popper .el-select-dropdown {
+  border: none;
+  background: transparent;
+  padding: 2px;
+}
+
+.el-select__popper .el-select-dropdown__list {
+  padding: 2px;
+}
+
+.el-select__popper .el-select-dropdown__item {
+  height: 34px;
+  line-height: 34px;
+  margin: 2px 0;
+  padding: 0 32px 0 12px;
+  border-radius: 12px;
+  color: var(--sg-brown);
+  font-family: var(--sg-font-round);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.el-select__popper .el-select-dropdown__item:hover,
+.el-select__popper .el-select-dropdown__item.is-hovering {
+  background: rgba(243, 167, 163, 0.24);
+  color: var(--sg-brown);
+}
+
+.el-select__popper .el-select-dropdown__item.is-selected {
+  color: var(--sg-coral-deep);
+  font-weight: 700;
+  background: rgba(243, 167, 163, 0.26);
+}
+
+.el-select__popper .el-select-dropdown__item.is-selected::after {
+  background-color: var(--sg-coral-deep);
+}
+
+.el-select__popper .el-select-dropdown__empty {
+  color: var(--sg-brown-3);
+  font-size: 13px;
+}
+
+/* 日期面板 */
+.el-picker__popper .el-picker-panel {
+  border: none;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--sg-brown);
+  font-family: var(--sg-font);
+}
+
+.el-picker__popper .el-picker-panel__body {
+  padding: 2px 10px 10px;
+}
+
+.el-picker__popper .el-date-picker__header {
+  margin: 10px 4px 2px;
+  padding: 0 2px;
+}
+
+.el-picker__popper .el-date-picker__header-label {
+  font-family: var(--sg-font-round);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sg-brown);
+}
+
+.el-picker__popper .el-date-picker__header-label:hover {
+  color: var(--sg-coral-deep);
+}
+
+.el-picker__popper .el-picker-panel__icon-btn {
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+  color: #b08a6b;
+  border-radius: 10px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.el-picker__popper .el-picker-panel__icon-btn:hover {
+  color: var(--sg-coral-deep);
+  background: rgba(243, 167, 163, 0.2);
+}
+
+.el-picker__popper .el-picker-panel__icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.el-picker__popper .el-date-table th {
+  padding: 6px 0;
+  border-bottom: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b39a86;
+}
+
+.el-picker__popper .el-date-table td {
+  padding: 3px 0;
+}
+
+.el-picker__popper .el-date-table td .el-date-table-cell {
+  height: 32px;
+  padding: 0;
+}
+
+.el-picker__popper .el-date-table-cell__text {
+  width: 32px;
+  height: 32px;
+  margin: 0 auto;
+  border-radius: 18px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--sg-brown);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.el-picker__popper .el-date-table td.prev-month .el-date-table-cell__text,
+.el-picker__popper .el-date-table td.next-month .el-date-table-cell__text {
+  color: #cdbfae;
+}
+
+.el-picker__popper .el-date-table td.available:hover .el-date-table-cell__text {
+  color: var(--sg-brown);
+  background: rgba(243, 167, 163, 0.24);
+}
+
+.el-picker__popper .el-date-table td.disabled .el-date-table-cell__text {
+  color: #ddd2c6;
+  background: transparent;
+}
+
+.el-picker__popper .el-date-table td.today .el-date-table-cell__text {
+  font-weight: 700;
+  color: #fff;
+  background: var(--sg-coral-deep);
+  box-shadow: 0 4px 12px rgba(232, 141, 136, 0.34), 0 0 0 4px rgba(243, 167, 163, 0.16);
+}
+
+.el-picker__popper .el-date-table td.current:not(.today):not(.disabled) .el-date-table-cell__text {
+  box-sizing: border-box;
+  font-weight: 700;
+  color: var(--sg-brown);
+  background: transparent;
+  border: 1.5px solid var(--sg-coral-deep);
+  box-shadow: 0 0 0 3px rgba(243, 167, 163, 0.14);
+}
+
+/* 月 / 年面板 */
+.el-picker__popper .el-month-table td .cell,
+.el-picker__popper .el-year-table td .cell {
+  border-radius: 14px;
+  color: var(--sg-brown);
+  font-family: var(--sg-font-round);
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.el-picker__popper .el-month-table td .cell:hover,
+.el-picker__popper .el-year-table td .cell:hover {
+  color: var(--sg-brown);
+  background: rgba(243, 167, 163, 0.24);
+}
+
+.el-picker__popper .el-month-table td.current:not(.disabled) .cell,
+.el-picker__popper .el-year-table td.current:not(.disabled) .cell {
+  color: #fff;
+  background: var(--sg-coral-deep);
+  box-shadow: 0 4px 12px rgba(232, 141, 136, 0.3);
+}
+
+/* 时间面板 */
+.el-picker__popper .el-time-panel {
+  border: none;
+  border-radius: 18px;
+  background: transparent;
+}
+
+.el-picker__popper .el-time-spinner__item {
+  color: var(--sg-brown-2);
+}
+
+.el-picker__popper .el-time-spinner__item.is-active:not(.is-disabled) {
+  color: var(--sg-coral-deep);
+  font-weight: 700;
+}
+
+.el-picker__popper .el-time-panel__footer {
+  border-top-color: rgba(91, 70, 54, 0.1);
+}
+
+/* ============================================================
+   弹窗统一：对话框 / 确认框
+   这些弹层 teleport 到 body，样式必须放全局，避免各页面各写一份
+   ============================================================ */
+
+/* ---------- 对话框 ---------- */
+.el-dialog {
+  --el-dialog-border-radius: 18px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(91, 70, 54, 0.1);
+  background: var(--sg-card-solid);
+  box-shadow: 0 18px 44px rgba(120, 90, 60, 0.2);
+  font-family: var(--sg-font);
+}
+.el-dialog .el-dialog__header {
+  padding: 18px 22px 8px;
+  margin-right: 0;
+}
+.el-dialog .el-dialog__title {
+  font-family: var(--sg-font-round);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--sg-brown);
+  line-height: 1.5;
+}
+.el-dialog .el-dialog__headerbtn {
+  top: 13px;
+  right: 13px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+.el-dialog .el-dialog__headerbtn:hover { background: rgba(91, 70, 54, 0.07); }
+.el-dialog .el-dialog__close { color: var(--sg-brown-3); }
+.el-dialog .el-dialog__headerbtn:hover .el-dialog__close { color: var(--sg-coral-deep); }
+.el-dialog .el-dialog__body {
+  padding: 10px 22px 6px;
+  color: var(--sg-brown-2);
+  font-size: 13.5px;
+}
+.el-dialog .el-dialog__footer { padding: 8px 22px 20px; }
+
+/* 弹层内的输入控件统一奶油底 */
+.el-dialog .el-input__wrapper,
+.el-dialog .el-select__wrapper,
+.el-dialog .el-textarea__inner {
+  border-radius: 18px;
+  background: rgba(255, 251, 244, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(91, 70, 54, 0.14) inset;
+}
+.el-dialog .el-input__wrapper.is-focus,
+.el-dialog .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1.5px var(--sg-coral) inset;
+}
+
+/* ---------- 确认框 ---------- */
+.el-message-box {
+  --el-messagebox-border-radius: 18px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(91, 70, 54, 0.1);
+  background: var(--sg-card-solid);
+  box-shadow: 0 18px 44px rgba(120, 90, 60, 0.2);
+  font-family: var(--sg-font);
+  padding: 20px 22px 16px;
+}
+.el-message-box__header { padding: 0 0 10px; }
+.el-message-box__title {
+  font-family: var(--sg-font-round);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--sg-brown);
+}
+.el-message-box__headerbtn {
+  top: 14px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+.el-message-box__headerbtn:hover { background: rgba(91, 70, 54, 0.07); }
+.el-message-box__close { color: var(--sg-brown-3); }
+.el-message-box__headerbtn:hover .el-message-box__close { color: var(--sg-coral-deep); }
+.el-message-box__content {
+  color: var(--sg-brown-2);
+  font-size: 13.5px;
+}
+.el-message-box__message { line-height: 1.75; }
+.el-message-box__status.el-icon-warning { color: var(--sg-tangerine-deep); }
+.el-message-box__status.el-icon-success { color: var(--sg-mint-deep); }
+.el-message-box__status.el-icon-error { color: var(--sg-coral-deep); }
+.el-message-box__status.el-icon-info { color: var(--sg-sky-deep); }
+.el-message-box__btns { padding-top: 14px; }
+
+/* 弹层按钮：胶囊 + 珊瑚粉主色（覆盖 Element 默认蓝色） */
+.el-dialog__footer .el-button,
+.el-message-box__btns .el-button {
+  height: 36px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border-color: rgba(91, 70, 54, 0.18);
+  background: rgba(255, 251, 244, 0.9);
+  color: var(--sg-brown-2);
+  font-family: var(--sg-font-round);
+  font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.el-dialog__footer .el-button:hover,
+.el-message-box__btns .el-button:hover {
+  border-color: var(--sg-coral);
+  background: rgba(243, 167, 163, 0.14);
+  color: var(--sg-coral-deep);
+}
+.el-dialog__footer .el-button--primary,
+.el-message-box__btns .el-button--primary {
+  border-color: var(--sg-coral-deep);
+  background: var(--sg-coral-deep);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(232, 141, 136, 0.3);
+}
+.el-dialog__footer .el-button--primary:hover,
+.el-message-box__btns .el-button--primary:hover {
+  border-color: #e07d78;
+  background: #e07d78;
+  color: #fff;
+}
+
+/* ---------- 轻提示（ElMessage） ---------- */
+.el-message {
+  --el-message-bg-color: var(--sg-card-solid);
+  --el-message-border-color: rgba(91, 70, 54, 0.12);
+  --el-message-text-color: var(--sg-brown-2);
+  border-radius: 14px;
+  border: 1.5px solid rgba(91, 70, 54, 0.12);
+  box-shadow: 0 10px 26px rgba(120, 90, 60, 0.16);
+  font-family: var(--sg-font);
+  padding: 10px 16px;
+}
+.el-message .el-message__content {
+  color: var(--sg-brown-2);
+  font-size: 13px;
+  font-family: var(--sg-font-round);
+}
+.el-message--success .el-message__icon { color: var(--sg-mint-deep); }
+.el-message--warning .el-message__icon { color: var(--sg-tangerine-deep); }
+.el-message--error .el-message__icon { color: var(--sg-coral-deep); }
+.el-message--info .el-message__icon { color: var(--sg-sky-deep); }

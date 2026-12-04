@@ -54,6 +54,9 @@ public class PlanTask {
 
     private String status;
 
+    /** 手动清单计划的打卡时刻（可补记；AI 计划为 NULL） */
+    private LocalDateTime completedAt;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 

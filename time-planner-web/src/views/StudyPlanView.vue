@@ -45,13 +45,13 @@
               >{{ f.label }}</button>
             </div>
             <div class="sg-filter-actions">
-              <el-select v-model="sortBy" size="small" class="sg-sort-select" popper-class="sg-dropdown">
+              <el-select v-model="sortBy" class="sg-sort-select">
                 <el-option label="最新创建" value="created_desc" />
                 <el-option label="最早创建" value="created_asc" />
                 <el-option label="截止日期 近→远" value="deadline_asc" />
                 <el-option label="截止日期 远→近" value="deadline_desc" />
               </el-select>
-              <button class="sg-btn sg-new-btn" @click="mode = 'create'">
+              <button class="sg-btn sg-new-btn" @click="openCreateChooser">
                 <SgIcon name="plus" :size="15" /> 新建学习计划
               </button>
             </div>
@@ -130,7 +130,7 @@
               <button class="sg-btn" @click="router.push('/plan-chat')">
                 <SgIcon name="spark" :size="15" /> 和 AI 制定第一份计划
               </button>
-              <button class="sg-btn ghost" @click="mode = 'create'">表单创建</button>
+              <button class="sg-btn ghost" @click="openCreateChooser">表单创建</button>
             </div>
           </div>
         </section>
@@ -201,6 +201,27 @@
           查看排期 <SgIcon name="arrow-right" :size="15" />
         </button>
       </div>
+
+      <!-- 新建方式二选一：手动清单 / AI 制定 -->
+      <div v-if="createChooser" class="sg-chooser-mask" @click.self="createChooser = false">
+        <div class="sg-chooser">
+          <h3 class="sg-chooser-title">怎么开始这份计划？</h3>
+          <p class="sg-chooser-sub">两种方式之后都能改，先选个顺手的。</p>
+          <div class="sg-chooser-cards">
+            <button class="sg-card sg-chooser-card" type="button" @click="startManual">
+              <span class="chooser-icon manual"><SgIcon name="list" :size="22" /></span>
+              <b>手动自己计划</b>
+              <span class="chooser-desc">自己定阶段和任务，确认后做到哪项就打卡哪项，不预先排期。</span>
+            </button>
+            <button class="sg-card sg-chooser-card" type="button" @click="startAi">
+              <span class="chooser-icon ai"><SgIcon name="spark" :size="22" /></span>
+              <b>AI 帮我制定</b>
+              <span class="chooser-desc">说说目标和每周能投入的时间，AI 帮你拆成可编辑的阶段任务。</span>
+            </button>
+          </div>
+          <button class="sg-chooser-cancel" type="button" @click="createChooser = false">先不用了</button>
+        </div>
+      </div>
     </template>
 
     <!-- ============ 整页详情（拾光风） ============ -->
@@ -220,7 +241,14 @@
         <SgIcon name="chevron-left" :size="14" /> 返回学习计划
       </button>
       <div class="sg-mode-body">
-        <GoalFormStep v-if="mode === 'create'" @submit="onCreate" @cancel="mode = 'list'" />
+        <ManualPlanEditor
+          v-if="mode === 'manual'"
+          :plan-id="manualPlanId"
+          @saved="onManualSaved"
+          @confirmed="onManualConfirmed"
+          @cancel="backToList"
+        />
+        <GoalFormStep v-else-if="mode === 'create'" @submit="onCreate" @cancel="mode = 'list'" />
         <GeneratingPanel v-else-if="mode === 'generating'" :plan-id="activePlanId"
                          @done="onGenerated" @retry="mode = 'create'" @back="backToList" />
         <PlanPreviewStep v-else-if="mode === 'preview' && activePlan" :plan="activePlan" :auto-confirm="autoConfirm"
@@ -240,7 +268,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  completePlan, copyPlan, createPlan, deletePlan, getPlan,
+  completePlan, confirmManualPlan, copyPlan, createPlan, deletePlan, getPlan,
   getPlanProgress, getPlanSchedule, getRecentDispatch, listPlans,
   pausePlan, resumePlan
 } from '../api/plan'
@@ -251,11 +279,12 @@ import GeneratingPanel from './plan/GeneratingPanel.vue'
 import PlanPreviewStep from './plan/PlanPreviewStep.vue'
 import DispatchResult from './plan/DispatchResult.vue'
 import PlanDetailView from './plan/PlanDetailView.vue'
+import ManualPlanEditor from './plan/ManualPlanEditor.vue'
 import ReplanDrawer from './plan/ReplanDrawer.vue'
 import examArt from '../assets/plan-art-exam.webp'
 import skillArt from '../assets/plan-art-skill.webp'
 
-const mode = ref('list')   // list | detail | create | generating | preview | dispatch
+const mode = ref('list')   // list | detail | create | generating | preview | dispatch | manual
 const route = useRoute()
 const router = useRouter()
 const plans = ref([])
@@ -269,6 +298,9 @@ const detailPlanId = ref(null)
 const detailRefreshKey = ref(0)
 const replanDrawer = ref(false)
 const replanPlan = ref(null)
+// 新建方式二选一 + 手动清单计划（null=新建，有值=编辑已存在）
+const createChooser = ref(false)
+const manualPlanId = ref(null)
 
 // 拾光风列表：进度 / 周历 / 排期 / 最近调度
 const progressMap = ref({})   // planId -> PlanProgressVO
@@ -369,9 +401,24 @@ const dateRange = p => {
 }
 
 // 「…」更多菜单项：按现有操作列显隐条件
+const isManualPlan = p => p.createMode === 'MANUAL'
 const menuItems = p => {
   const items = []
   const s = p.status
+  // 手动清单计划：不预先下发，确认/编辑都走 manual 专用链路（避免误触 AI 的下发/重排/复制）
+  if (isManualPlan(p)) {
+    if (s === 'DRAFT') {
+      items.push({ label: '编辑阶段任务', cmd: 'manual-edit' })
+      items.push({ label: '确认计划', cmd: 'manual-confirm' })
+      items.push({ label: '删除', cmd: 'delete', danger: true })
+    }
+    if (s === 'CONFIRMED') {
+      items.push({ label: '编辑阶段任务', cmd: 'manual-edit' })
+      items.push({ label: '完成', cmd: 'complete' })
+    }
+    if (s === 'PAUSED') items.push({ label: '完成', cmd: 'complete' })
+    return items
+  }
   if (s === 'DRAFT') {
     items.push({ label: '预览 / 编辑', cmd: 'preview' })
     items.push({ label: '确认下发', cmd: 'confirm' })
@@ -395,6 +442,8 @@ const onCardCommand = (cmd, p) => {
   switch (cmd) {
     case 'preview': return enterPreview(p.id)
     case 'confirm': return enterPreviewAndConfirm(p.id)
+    case 'manual-edit': return openManualEditor(p.id)
+    case 'manual-confirm': return onManualConfirm(p)
     case 'copy': return onCopy(p)
     case 'generating': return enterGenerating(p)
     case 'replan': return openReplan(p)
@@ -621,9 +670,60 @@ const onDispatched = ({ plan, result }) => {
 const enterPreviewAndConfirm = async id => {
   try {
     const res = await getPlan(id)
+    // 手动清单计划的确认不预先下发，直接回编辑器里确认
+    if (res.createMode === 'MANUAL') {
+      openManualEditor(res.id)
+      return
+    }
     activePlan.value = res
     autoConfirm.value = true
     mode.value = 'preview'
+  } catch { /* 拦截器已提示 */ }
+}
+
+// ---------- 手动清单计划入口 ----------
+const openCreateChooser = () => { createChooser.value = true }
+const startManual = () => {
+  createChooser.value = false
+  manualPlanId.value = null
+  mode.value = 'manual'
+}
+const startAi = () => {
+  createChooser.value = false
+  mode.value = 'create'
+}
+const openManualEditor = id => {
+  manualPlanId.value = id ?? null
+  mode.value = 'manual'
+}
+/** 编辑器「保存草稿」：留在本页继续编辑，记住新生成的 id */
+const onManualSaved = id => {
+  manualPlanId.value = id
+  loadList()
+}
+/** 编辑器确认成功：直接进详情页看任务清单 */
+const onManualConfirmed = id => {
+  detailPlanId.value = id
+  detailRefreshKey.value++
+  mode.value = 'detail'
+  loadList()
+}
+/** 列表/详情「确认计划」：只改状态，不预先下发 */
+const onManualConfirm = async row => {
+  try {
+    await ElMessageBox.confirm(
+      `确认「${row.title}」后不会预先排期，做到哪项就在任务列表打卡哪项。`,
+      '确认计划',
+      { type: 'info', confirmButtonText: '确认', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await confirmManualPlan(row.id)
+    ElMessage.success('已确认，可以开始打卡了')
+    if (mode.value === 'detail') detailRefreshKey.value++
+    loadList()
   } catch { /* 拦截器已提示 */ }
 }
 
@@ -638,6 +738,8 @@ const onDetailCommand = async (cmd, row) => {
   switch (cmd) {
     case 'preview': return enterPreview(row.id)
     case 'confirm': return enterPreviewAndConfirm(row.id)
+    case 'manual-edit': return openManualEditor(row.id)
+    case 'manual-confirm': await onManualConfirm(row); break
     case 'copy': return onCopy(row)
     case 'generating': return enterGenerating(row)
     case 'replan': return openReplan(row)
@@ -753,6 +855,11 @@ const enterGenerating = row => {
 const enterPreview = async id => {
   try {
     const res = await getPlan(id)
+    // 手动清单计划不走 AI 预览页（那里会整树覆盖 + 要求排期参数）
+    if (res.createMode === 'MANUAL') {
+      openManualEditor(res.id)
+      return
+    }
     activePlan.value = res
     autoConfirm.value = false
     mode.value = 'preview'
@@ -764,6 +871,7 @@ const backToList = () => {
   activePlan.value = null
   dispatchResult.value = null
   autoConfirm.value = false
+  manualPlanId.value = null
   mode.value = 'list'
   loadList()
 }
@@ -773,6 +881,12 @@ onMounted(() => {
   // 对话层降级落点：/study-plan?mode=create 直接进表单，省掉用户再点一次
   if (route.query.mode === 'create') {
     mode.value = 'create'
+  }
+  // 任务待办页「来自手动学习计划」的只读记录点击后直达对应计划详情
+  const qid = Number(route.query.planId)
+  if (Number.isFinite(qid) && qid > 0) {
+    detailPlanId.value = qid
+    mode.value = 'detail'
   }
 })
 </script>
@@ -925,8 +1039,31 @@ onMounted(() => {
   box-shadow: 0 4px 10px rgba(232, 141, 136, 0.3);
 }
 .sg-filter-actions { display: flex; align-items: center; gap: 10px; }
-.sg-sort-select { width: 168px; }
-.sg-new-btn { height: 36px; padding: 0 18px; }
+.sg-sort-select { width: 200px; }
+.sg-sort-select :deep(.el-select__wrapper) {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--sg-radius);
+  background: rgba(255, 251, 244, 0.7);
+  box-shadow: 0 0 0 1.5px rgba(91, 70, 54, 0.18) inset;
+  font-family: var(--sg-font-round);
+  font-size: 14px;
+  transition: box-shadow 0.15s ease, background 0.15s ease;
+}
+.sg-sort-select :deep(.el-select__wrapper:hover) {
+  background: rgba(255, 251, 244, 0.95);
+}
+.sg-sort-select :deep(.el-select__wrapper.is-hovering:not(.is-focused)) {
+  box-shadow: 0 0 0 1.5px rgba(91, 70, 54, 0.28) inset;
+}
+.sg-sort-select :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1.5px var(--sg-coral) inset;
+}
+.sg-sort-select :deep(.el-select__selected-item) {
+  color: var(--sg-brown);
+  font-weight: 600;
+}
+.sg-new-btn { height: 40px; padding: 0 20px; }
 
 /* ---------- 计划卡片 ---------- */
 .sg-plan-cards { display: flex; flex-direction: column; gap: 14px; }
@@ -1226,6 +1363,98 @@ onMounted(() => {
 .sg-mode-body { animation: sg-fade 0.25s ease; }
 @keyframes sg-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
+/* ---------- 新建方式二选一 ---------- */
+.sg-chooser-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  background: rgba(91, 70, 54, 0.28);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: sg-fade 0.18s ease;
+}
+.sg-chooser {
+  width: min(680px, 100%);
+  padding: 26px 26px 20px;
+  border-radius: 24px;
+  background: linear-gradient(180deg, rgba(255, 251, 244, 0.98), rgba(250, 243, 232, 0.98));
+  box-shadow: 0 24px 60px rgba(91, 70, 54, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.sg-chooser-title {
+  margin: 0;
+  font-family: var(--sg-font-round);
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--sg-brown);
+  text-align: center;
+}
+.sg-chooser-sub {
+  margin: 6px 0 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--sg-brown-2);
+}
+.sg-chooser-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.sg-chooser-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 20px 20px 18px;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--sg-font);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  border: 1.5px solid transparent;
+}
+.sg-chooser-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 34px rgba(91, 70, 54, 0.14);
+  border-color: rgba(243, 167, 163, 0.5);
+}
+.sg-chooser-card b {
+  font-family: var(--sg-font-round);
+  font-size: 16px;
+  color: var(--sg-brown);
+}
+.chooser-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.chooser-icon.manual { background: linear-gradient(135deg, var(--sg-sky), var(--sg-sky-deep)); box-shadow: 0 6px 14px rgba(127, 179, 214, 0.35); }
+.chooser-icon.ai { background: linear-gradient(135deg, var(--sg-coral), var(--sg-tangerine)); box-shadow: 0 6px 14px rgba(232, 141, 136, 0.32); }
+.chooser-desc {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--sg-brown-2);
+}
+.sg-chooser-cancel {
+  display: block;
+  margin: 18px auto 0;
+  border: none;
+  background: transparent;
+  color: var(--sg-brown-3);
+  font-size: 13px;
+  cursor: pointer;
+  font-family: var(--sg-font-round);
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+.sg-chooser-cancel:hover { color: var(--sg-brown); background: rgba(91, 70, 54, 0.05); }
+
 /* ---------- 响应式 ---------- */
 @media (max-width: 1024px) {
   .sg-stat-row { grid-template-columns: repeat(2, 1fr); }
@@ -1237,5 +1466,6 @@ onMounted(() => {
   .sg-card-art { width: 96px; }
   .sg-gantt-weekdays { padding-left: 64px; }
   .gantt-rowhead { width: 64px; }
+  .sg-chooser-cards { grid-template-columns: 1fr; }
 }
 </style>

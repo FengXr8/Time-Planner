@@ -98,9 +98,10 @@
           <button type="button" class="sg-btn ghost clear-btn" @click="clearSearch">清除</button>
         </div>
 
-        <!-- 任务列表 -->
+        <!-- 任务列表（手动学习计划的打卡记录只读，见下方独立列表） -->
         <TaskCardList
-          :tasks="filteredTasks"
+          v-if="editableTasks.length || !manualPlanTasks.length"
+          :tasks="editableTasks"
           :loading="loading"
           :recorded-blocks="recordedBlocks"
           :can-edit="canEdit"
@@ -119,6 +120,32 @@
           @adjust-split="onAdjustSplit"
           @merge-split="onMergeSplit"
         />
+
+        <!-- 手动学习计划的打卡记录：只读，状态变更请回学习计划页 -->
+        <div v-if="manualPlanTasks.length" class="ro-list">
+          <div
+            v-for="t in manualPlanTasks"
+            :key="t.id"
+            class="ro-card"
+            :class="{ clickable: !!t.planId }"
+            @click="goPlan(t)"
+          >
+            <button type="button" class="ro-check" disabled aria-label="已完成（只读）">
+              <SgIcon name="check" :size="14" :stroke-width="2.6" />
+            </button>
+            <div class="ro-body">
+              <div class="ro-title">{{ t.title }}</div>
+              <div class="ro-tags">
+                <span class="ro-src">来自手动学习计划</span>
+                <span v-if="t.planTitle" class="ro-plan">{{ t.planTitle }}</span>
+                <span class="ro-hint">这条记录请到学习计划页打卡或撤销</span>
+              </div>
+            </div>
+            <span class="ro-mins">{{ t.estMinutes }} 分钟</span>
+            <SgIcon v-if="t.planId" name="arrow-right" :size="16" class="ro-arrow" />
+          </div>
+        </div>
+
       </div>
 
       <!-- 右栏 -->
@@ -298,10 +325,15 @@
           :key="t.id"
           type="button"
           class="pick-item"
+          :class="{ 'is-recorded': !!recordedBlocks[t.id] }"
           @click="pickTask(t)"
         >
           <span class="pick-title">{{ t.title }}</span>
-          <span class="pick-meta">{{ t.estMinutes }} 分钟 · {{ recordedBlocks[t.id] ? '已补记' : '未补记' }}</span>
+          <span class="pick-meta">{{ t.estMinutes }} 分钟</span>
+          <span class="pick-tag" :class="recordedBlocks[t.id] ? 'done' : 'todo'">
+            <SgIcon v-if="recordedBlocks[t.id]" name="check" :size="12" />
+            {{ recordedBlocks[t.id] ? '已补记' : '未补记' }}
+          </span>
           <SgIcon name="chevron-right" :size="16" class="pick-arrow" />
         </button>
       </div>
@@ -539,6 +571,18 @@ const filteredTasks = computed(() => {
   if (!q) return sortedTasks.value
   return sortedTasks.value.filter(t => String(t.title || '').toLowerCase().includes(q))
 })
+
+// 手动学习计划的打卡记录（source=MANUAL_PLAN）只读：
+// 状态只能在学习计划详情页打卡/撤销，本页不提供任何状态变更入口
+const isManualPlanRow = t => t && t.source === 'MANUAL_PLAN'
+const manualPlanTasks = computed(() => filteredTasks.value.filter(isManualPlanRow))
+const editableTasks = computed(() => filteredTasks.value.filter(t => !isManualPlanRow(t)))
+
+/** 只读记录点击：直达对应的手动学习计划详情 */
+function goPlan(row) {
+  if (!row.planId) return
+  router.push({ path: '/study-plan', query: { planId: String(row.planId) } })
+}
 
 const doneTasks = computed(() => list.value.filter(t => t.status === 'DONE'))
 
@@ -1246,6 +1290,14 @@ onMounted(reload)
   border-color: var(--sg-coral-deep);
   background: rgba(243, 167, 163, 0.1);
 }
+.pick-item.is-recorded {
+  border-color: rgba(140, 201, 168, 0.45);
+  background: rgba(140, 201, 168, 0.12);
+}
+.pick-item.is-recorded:hover {
+  border-color: var(--sg-mint-deep);
+  background: rgba(140, 201, 168, 0.2);
+}
 .pick-title {
   flex: 1;
   min-width: 0;
@@ -1260,6 +1312,29 @@ onMounted(reload)
   flex-shrink: 0;
   font-size: 12px;
   color: var(--sg-brown-3);
+}
+.pick-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--sg-font-round);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.pick-tag.done {
+  color: var(--sg-mint-deep);
+  background: rgba(140, 201, 168, 0.2);
+  border: 1px solid rgba(140, 201, 168, 0.5);
+}
+.pick-tag.todo {
+  color: var(--sg-coral-deep);
+  background: rgba(243, 167, 163, 0.14);
+  border: 1px dashed rgba(232, 141, 136, 0.55);
 }
 .pick-arrow {
   color: var(--sg-brown-3);
@@ -1519,4 +1594,68 @@ onMounted(reload)
   border: 1.5px solid var(--sg-coral-deep);
   box-shadow: 0 0 0 3px rgba(243, 167, 163, 0.14);
 }
+
+/* ---------- 手动学习计划的只读打卡记录 ---------- */
+.ro-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.ro-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgba(255, 251, 244, 0.72);
+  border: 1.5px dashed rgba(91, 70, 54, 0.18);
+  border-radius: var(--sg-radius);
+}
+.ro-card.clickable { cursor: pointer; }
+.ro-card.clickable:hover {
+  border-color: rgba(185, 223, 200, 0.85);
+  background: rgba(255, 251, 244, 0.92);
+}
+.ro-check {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1.6px solid var(--sg-mint-deep);
+  border-radius: 6px;
+  background: var(--sg-mint-deep);
+  color: #fff;
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ro-body { flex: 1; min-width: 0; }
+.ro-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sg-brown-3);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.ro-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 5px;
+}
+.ro-src {
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: rgba(185, 223, 200, 0.42);
+  color: #3f7d5a;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--sg-font-round);
+}
+.ro-plan { font-size: 11.5px; color: var(--sg-brown-3); }
+.ro-hint { font-size: 11.5px; color: var(--sg-brown-3); }
+.ro-mins { flex-shrink: 0; font-size: 12.5px; color: var(--sg-brown-2); white-space: nowrap; }
+.ro-arrow { flex-shrink: 0; color: var(--sg-brown-3); }
 </style>
