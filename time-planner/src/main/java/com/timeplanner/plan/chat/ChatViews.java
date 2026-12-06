@@ -61,6 +61,7 @@ public final class ChatViews {
                     "例如：每周 14 小时 / 每天 2 小时", TEXT_MAX);
             case ASSESS -> withPlaceholder(ChatView.choiceList(BASE_LEVEL_OPTIONS),
                     "也可以用自己的话描述基础情况", TEXT_MAX);
+            case DIAGNOSIS -> diagnosisView(slots);
             case MATERIAL -> withPlaceholder(
                     ChatView.textarea(ChatSlotCodec.MATERIAL_MAX, true),
                     "粘贴教材目录或考纲要点（可跳过）", ChatSlotCodec.MATERIAL_MAX);
@@ -146,6 +147,26 @@ public final class ChatViews {
             }
         }
         return out;
+    }
+
+    /**
+     * DIAGNOSIS（v2）：从 examView 载荷取 diagnosisModules 渲染网格；
+     * 配置为空时本阶段不会被路由进入（ASSESS 直跳 MATERIAL），此处返回 none 兜底。
+     */
+    @SuppressWarnings("unchecked")
+    private static ChatView diagnosisView(Map<String, Object> slots) {
+        Map<String, Object> payload = ChatSlotCodec.examView(slots);
+        if (payload != null && payload.get("diagnosisModules") instanceof List<?> list && !list.isEmpty()) {
+            List<ChatOption> options = new ArrayList<>();
+            for (Object m : list) {
+                String name = String.valueOf(m);
+                options.add(ChatOption.of(name, name, "选择该模块的掌握程度"));
+            }
+            ChatView view = ChatView.choiceList(options);
+            view.setControl("DIAGNOSIS_GRID");
+            return withPlaceholder(view, "对每个模块选择掌握程度，或直接描述", TEXT_MAX);
+        }
+        return ChatView.none();
     }
 
     private static ChatView withPlaceholder(ChatView view, String placeholder, int maxLength) {

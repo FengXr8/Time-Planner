@@ -5,16 +5,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.timeplanner.plan.mapper.ExamTypeConfigMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 读 exam_type_config：字段定义 + 常见科目提示。
- * 红线：subject_suggestion 只是"演示用提示"，不是核实过的考试信息。
+ * 读 exam_type_config：字段定义 + 常见科目提示 + v2 专属维度声明。
+ * 红线：subject_suggestion 只是"演示用提示"，不是核实过的考试信息；
+ *      v2 维度（学段/备考段/已过科目/目标强度/诊断模块）是否出现、选项取值全部由配置声明，代码零硬编码。
  */
 @Service
 public class ExamTypeService {
+
+    /** v2：EXAM 专属维度声明（来自 exam_type_config.dimensions；配置为空时该问句不出现） */
+    public record Dimension(String key, String label, List<String> options, boolean multi) {
+    }
 
     public record ExamTypeConfig(String targetType,
                                  String examCode,
@@ -22,7 +28,9 @@ public class ExamTypeService {
                                  List<String> requiredFields,
                                  List<String> optionalFields,
                                  List<String> subjectSuggestion,
-                                 String promptTemplateCode) {
+                                 String promptTemplateCode,
+                                 List<Dimension> dimensions,
+                                 List<String> diagnosisModules) {
     }
 
     /** 教资学段 → 科目（R1 硬编码，R3 拆 cert_subject_map） */
@@ -120,9 +128,23 @@ public class ExamTypeService {
             if (text.contains("法考") || text.contains("法律职业")) {
                 return "LEGAL_EXAM";
             }
-            return "CERT_TEACHER";
+            // v2 白名单：仅命中教资关键词才落到 CERT_TEACHER；其余证书（CPA/CFA/建造师等）返回 null → config==null → UNSUPPORTED
+            if (text.contains("教资") || text.contains("教师资格") || text.contains("教师证")) {
+                return "CERT_TEACHER";
+            }
+            return null;
         }
         return null;
+    }
+
+    /**
+     * 解析当前考试配置：优先用档案里已确定的 examCode，否则按 goalType + hint 关键词解析。
+     * 供 ChatConfirmOps / DiagnosisHandler 复用，避免判型逻辑散落。
+     */
+    public ExamTypeConfig resolveConfig(String goalType, String examCodeFromFields, String hint) {
+        String code = (examCodeFromFields == null || examCodeFromFields.isBlank())
+                ? resolveExamCode(goalType, hint) : examCodeFromFields;
+        return get(code);
     }
 
     /** 常见科目提示（教资按学段映射；其余读配置） */
@@ -170,6 +192,9 @@ public class ExamTypeService {
         }
         payload.put("fields", fieldViews);
         payload.put("subjectSuggestion", suggestions == null ? List.of() : suggestions);
+        // v2：把配置声明的专属维度与诊断模块透传给前端（配置为空时为空列表，对应问句不渲染）
+        payload.put("dimensions", config.dimensions() == null ? List.of() : config.dimensions());
+        payload.put("diagnosisModules", config.diagnosisModules() == null ? List.of() : config.diagnosisModules());
         return payload;
     }
 
@@ -181,7 +206,49 @@ public class ExamTypeService {
                 jsonList(row.get("required_fields")),
                 jsonList(row.get("optional_fields")),
                 jsonList(row.get("subject_suggestion")),
-                str(row.get("prompt_template_code")));
+                str(row.get("prompt_template_code")),
+                parseDimensions(row.get("dimensions")),
+                jsonList(row.get("diagnosis_modules")));
+    }
+
+    /** 解析 dimensions JSON：[{"key":"stage","label":"学段","options":["幼儿园","小学"],"multi":false}]；脏数据返回空 */
+    private List<Dimension> parseDimensions(Object raw) {
+        String text = str(raw);
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> list = json.readValue(text, new TypeReference<List<Map<String, Object>>>() {
+            });
+            List<Dimension> out = new ArrayList<>();
+            for (Map<String, Object> item : list) {
+                String key = str(item.get("key"));
+                if (key == null || key.isBlank()) {
+                    continue;
+                }
+                String label = str(item.get("label"));
+                List<String> options = item.get("options") instanceof List<?> l
+                        ? l.stream().map(String::valueOf).toList() : List.of();
+                boolean multi = Boolean.TRUE.equals(item.get("multi"))
+                        || "true".equalsIgnoreCase(String.valueOf(item.getOrDefault("multi", "")));
+                out.add(new Dimension(key, label == null || label.isBlank() ? key : label, options, multi));
+            }
+            return out;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** 当前激活配置的展示名（数据边界=支持边界），供 UNSUPPORTED 话术展示支持列表 */
+    public List<String> supportedExamList() {
+        List<String> out = new ArrayList<>();
+        for (Map<String, Object> row : mapper.selectActive()) {
+            String name = str(row.get("display_name"));
+            if (name != null && !name.isBlank() && !out.contains(name)) {
+                out.add(name);
+            }
+        }
+        return out;
     }
 
     private List<String> jsonList(Object raw) {

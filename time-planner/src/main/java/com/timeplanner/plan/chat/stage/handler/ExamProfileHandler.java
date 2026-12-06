@@ -45,7 +45,8 @@ public class ExamProfileHandler implements StageHandler {
         String examCode = examTypes.resolveExamCode(goalType, hint);
         ExamTypeService.ExamTypeConfig config = examTypes.get(examCode);
         if (config == null) {
-            turn.say(StageTexts.EXAM_PROFILE_UNSUPPORTED);
+            // v2 白名单：非支持目标（如考 CPA）resolveExamCode 返回 null → 礼貌拒绝 + 展示支持列表，不推进、不建计划
+            turn.say(StageTexts.unsupported(examTypes.supportedExamList()));
             return;
         }
         profile.getFields().putIfAbsent("examCode", config.examCode());

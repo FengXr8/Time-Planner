@@ -187,7 +187,40 @@ public final class StageTexts {
     public static final String EXAM_SUBJECTS_REJECTED = "已取消本次科目，请重新输入。";
 
     public static final String EXAM_PROFILE_UNSUPPORTED =
-            "这类考试的配置还没准备好，请先换一个目标类型，或改用手动补充。";
+            "这个目标暂时还不在支持范围内，为避免给出不靠谱的拆分，我不能为它生成计划；请换一个目标，或直接描述技能类目标。";
+
+    /**
+     * v2 白名单外目标的礼貌拒绝话术：展示当前支持列表，引导就近改选。
+     * 红线：支持列表由 ExamTypeService 从激活配置读取，不在本类硬编码。
+     */
+    public static String unsupported(List<String> supported) {
+        String list = (supported == null || supported.isEmpty())
+                ? ""
+                : "\n目前已支持：" + String.join("、", supported) + "（技能类目标可直接描述，不受此限制）。";
+        return "抱歉，这个目标暂时还不在我的支持范围内，为避免给出不靠谱的拆分，我不能为它生成学习计划。"
+                + list
+                + "\n你可以换一个已支持的目标继续，或直接描述一个技能类目标。";
+    }
+
+    /* ------------------------------ v2 EXAM 专属维度（配置驱动，选项值不硬编码） ------------------------------ */
+
+    /** 通用维度问句：label 来自 exam_type_config.dimensions 声明，选项值同样来自配置 */
+    public static String examDimensionAsk(String label) {
+        return "请选择你的" + (label == null ? "" : label) + "（从下方选项中选择）。";
+    }
+
+    public static String examDimensionOk(String label, String value) {
+        return (label == null ? "该项" : label) + "已记为「" + value + "」。";
+    }
+
+    public static final String STAGE_ASK = "请选择你的学段。";
+    public static final String EXAM_SCOPE_ASK = "请选择本次的备考段。";
+    public static final String PASSED_SUBJECTS_ASK = "请勾选已经通过的科目（未通过的不要勾，可留空表示全科）。";
+    public static final String INTENSITY_ASK = "请选择目标强度，并勾选想保底通过的科目。";
+    public static final String DIAGNOSIS_ASK = "请对下面每个模块选择掌握程度，薄弱模块会在计划里前置并多排任务。";
+    public static final String DIAGNOSIS_SKIP = "这次先不做模块自评，系统会按通用难度安排。";
+    public static final String DIAGNOSIS_DONE = "模块自评已记下，薄弱模块会在计划里前置。有教材目录或考纲要点吗？可以粘贴，也可以跳过。";
+    public static final String EXAM_DIMENSIONS_SAVED = "考试维度已记下。";
 
     public static final String EXAM_PROJECTION_STALE =
             "科目资料已变更，请重新确认科目后再生成。";

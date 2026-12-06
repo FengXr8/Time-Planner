@@ -23,7 +23,8 @@ class PlanRuleValidatorTest {
 
     private PlanContext ctx(List<String> subjects, int budgetMinutes) {
         return new PlanContext("EXAM", "测试目标", "EXAM", LocalDate.now().plusDays(90), 90,
-                new BigDecimal("10"), 86, "BASIC", subjects, "", budgetMinutes, 1L, 100L);
+                new BigDecimal("10"), 86, "BASIC", subjects, "", budgetMinutes, 1L, 100L,
+                "", "", "", "", "");
     }
 
     private TaskSuggestion task(String subject, String title, int est, int priority) {
@@ -181,7 +182,8 @@ class PlanRuleValidatorTest {
     @DisplayName("SKILL 场景时长区间为 20~90，不被 EXAM 口径抬高")
     void skillSceneUsesOwnBounds() {
         PlanContext skill = new PlanContext("SKILL", "练琴", "SKILL", LocalDate.now().plusDays(90), 90,
-                new BigDecimal("10"), 86, "BASIC", List.of("钢琴"), "", 100000, 1L, 100L);
+                new BigDecimal("10"), 86, "BASIC", List.of("钢琴"), "", 100000, 1L, 100L,
+                "", "", "", "", "");
         PlanSuggestion s = suggestionOf(List.of(
                 phase("一", List.of(task("钢琴", "音阶", 10, 1))),
                 phase("二", List.of(task("钢琴", "练习曲", 120, 1))),

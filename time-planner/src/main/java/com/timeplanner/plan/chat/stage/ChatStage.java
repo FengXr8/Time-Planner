@@ -1,9 +1,9 @@
 package com.timeplanner.plan.chat.stage;
 
 /**
- * 对话收集流阶段（《B1 实现方案》§2）
+ * 对话收集流阶段（《B1 实现方案》§2；模块 D v2 增补 DIAGNOSIS）
  * 收集期：GOAL_TYPE → GOAL_DETAIL → SUBJECT_INFER（同步瞬时，不落库）→ SUBJECT_CONFIRM
- *        → DEADLINE → HABIT → ASSESS → MATERIAL → SUMMARY_CONFIRM
+ *        → DEADLINE → HABIT → ASSESS → DIAGNOSIS（v2 诊断自评，配置为空时跳过）→ MATERIAL → SUMMARY_CONFIRM
  * 生成期：GENERATING
  */
 public enum ChatStage {
@@ -17,6 +17,7 @@ public enum ChatStage {
     DEADLINE,
     HABIT,
     ASSESS,
+    DIAGNOSIS,         // v2 新增：分模块自评（EXAM 专属，exam_type_config.diagnosis_modules 为空时跳过）
     MATERIAL,
     SUMMARY_CONFIRM,
     GENERATING;

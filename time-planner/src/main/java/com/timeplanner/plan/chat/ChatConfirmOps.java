@@ -45,6 +45,8 @@ public class ChatConfirmOps {
             case "ACCEPT_EXAM_SUBJECTS" -> acceptExamSubjects(turn);
             case "EDIT_EXAM_SUBJECTS" -> editExamSubjects(turn, false);
             case "REJECT_EXAM_SUBJECTS" -> editExamSubjects(turn, true);
+            case "SET_EXAM_DIMENSIONS" -> setExamDimensions(turn, body);
+            case "SET_DIAGNOSIS" -> setDiagnosis(turn, body);
             case "GOTO_SLOT" -> gotoSlot(turn, body);
             default -> throw new ChatApiException(400, "未支持的操作：" + opKind);
         }
@@ -143,14 +145,25 @@ public class ChatConfirmOps {
         }
         ChatSlotCodec.putBaseLevel(turn.slots(), level);
         String label = ChatSlotCodec.baseLevelLabel(level);
-        turn.stage(ChatStage.MATERIAL);
+        // v2：若该考试配置了诊断模块则进 DIAGNOSIS，否则直跳 MATERIAL（配置为空时等价原流程）
+        turn.stage(nextAfterAssess(turn));
         turn.say(turn.editing() ? StageTexts.assessUpdated(label) : StageTexts.assessOk(label), label);
     }
 
     private void skipBaseLevel(Turn turn) {
         ChatSlotCodec.putBaseLevelSkipped(turn.slots(), true);
-        turn.stage(ChatStage.MATERIAL);
+        turn.stage(nextAfterAssess(turn));
         turn.say(StageTexts.ASSESS_SKIPPED);
+    }
+
+    /** ASSESS 之后的下一阶段：仅当当前考试配置了诊断模块时进入 DIAGNOSIS，否则 MATERIAL */
+    private ChatStage nextAfterAssess(Turn turn) {
+        ExamProfile profile = profiles.read(turn.examProfileJson(), ChatSlotCodec.goalType(turn.slots()));
+        ExamTypeService.ExamTypeConfig config = configOf(turn, profile);
+        if (config != null && config.diagnosisModules() != null && !config.diagnosisModules().isEmpty()) {
+            return ChatStage.DIAGNOSIS;
+        }
+        return ChatStage.MATERIAL;
     }
 
     private void setMaterial(Turn turn, Map<String, Object> body, boolean skip) {
@@ -243,6 +256,27 @@ public class ChatConfirmOps {
             examCode = examTypes.resolveExamCode(ChatSlotCodec.goalType(turn.slots()), hint);
         }
         return examTypes.get(examCode);
+    }
+
+    /* ------------------------------ v2 EXAM 专属维度 / 诊断 ------------------------------ */
+
+    /** 写入 EXAM 专属维度槽位（选项值由前端按 exam_type_config.dimensions 渲染后回传） */
+    private void setExamDimensions(Turn turn, Map<String, Object> body) {
+        requireStage(turn, ChatStage.EXAM_PROFILE);
+        ChatSlotCodec.putStage(turn.slots(), str(body, "stage"));
+        ChatSlotCodec.putExamScope(turn.slots(), str(body, "examScope"));
+        ChatSlotCodec.putPassedSubjects(turn.slots(), str(body, "passedSubjects"));
+        ChatSlotCodec.putIntensity(turn.slots(), str(body, "intensity"));
+        turn.stage(ChatStage.EXAM_PROFILE);
+        turn.say(StageTexts.EXAM_DIMENSIONS_SAVED);
+    }
+
+    /** 写入分模块自评并推进到 MATERIAL */
+    private void setDiagnosis(Turn turn, Map<String, Object> body) {
+        requireStage(turn, ChatStage.DIAGNOSIS);
+        ChatSlotCodec.putModuleDiagnosis(turn.slots(), str(body, "moduleDiagnosis"));
+        turn.stage(ChatStage.MATERIAL);
+        turn.say(StageTexts.DIAGNOSIS_DONE);
     }
 
     private static List<String> subjectNames(ExamProfile profile) {

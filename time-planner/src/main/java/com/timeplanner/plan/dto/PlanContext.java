@@ -27,7 +27,13 @@ public record PlanContext(
         String referenceMaterial,
         int budgetMinutes,
         Long userId,                // 仅日志关联，不进提示词
-        Long planId                 // 仅日志关联，不进提示词
+        Long planId,                // 仅日志关联，不进提示词
+        // 模块 D v2：EXAM 专属采集维度（本波 study_plan 未持久化，from() 传空串；第二波接入槽位→持久化）
+        String stage,
+        String examScope,
+        String passedSubjects,
+        String intensity,
+        String moduleDiagnosis
 ) {
 
     /** 由 study_plan 行构造（提示词渲染只取 toMap() 中的目标四元组与投入参数） */
@@ -45,7 +51,8 @@ public record PlanContext(
                 p.getWeeklyHours(), daily, p.getBaseLevel(),
                 p.getSubjects() == null ? List.of() : p.getSubjects(),
                 p.getReferenceMaterial() == null ? "" : p.getReferenceMaterial(),
-                budget, p.getUserId(), p.getId());
+                budget, p.getUserId(), p.getId(),
+                "", "", "", "", "");  // v2 维度：本波 study_plan 未持久化，传空占位
     }
 
     /** 占位符渲染表（键与 prompt_template 的 {占位符} 一一对应） */
@@ -61,6 +68,12 @@ public record PlanContext(
         m.put("subjects", String.join("、", subjects));
         m.put("referenceMaterial", referenceMaterial);
         m.put("budgetMinutes", budgetMinutes);
+        // v2 EXAM 专属采集维度占位符（本波为空，第二波持久化后注入实际值）
+        m.put("stage", stage == null ? "" : stage);
+        m.put("examScope", examScope == null ? "" : examScope);
+        m.put("passedSubjects", passedSubjects == null ? "" : passedSubjects);
+        m.put("intensity", intensity == null ? "" : intensity);
+        m.put("moduleDiagnosis", moduleDiagnosis == null ? "" : moduleDiagnosis);
         return m;
     }
 }

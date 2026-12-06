@@ -27,7 +27,9 @@ public final class PlanChatStateMachine {
         FORWARD.put(ChatStage.SUBJECT_CONFIRM, EnumSet.of(ChatStage.DEADLINE));
         FORWARD.put(ChatStage.DEADLINE, EnumSet.of(ChatStage.HABIT));
         FORWARD.put(ChatStage.HABIT, EnumSet.of(ChatStage.ASSESS));
-        FORWARD.put(ChatStage.ASSESS, EnumSet.of(ChatStage.MATERIAL));
+        // v2：ASSESS 后若该考试配置了诊断模块则进 DIAGNOSIS，否则直跳 MATERIAL（配置为空时等价原流程）
+        FORWARD.put(ChatStage.ASSESS, EnumSet.of(ChatStage.DIAGNOSIS, ChatStage.MATERIAL));
+        FORWARD.put(ChatStage.DIAGNOSIS, EnumSet.of(ChatStage.MATERIAL));
         FORWARD.put(ChatStage.MATERIAL, EnumSet.of(ChatStage.SUMMARY_CONFIRM));
         FORWARD.put(ChatStage.SUMMARY_CONFIRM, EnumSet.of(ChatStage.GENERATING));
         FORWARD.put(ChatStage.GENERATING, EnumSet.noneOf(ChatStage.class));

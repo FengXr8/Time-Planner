@@ -24,7 +24,8 @@ class RulePlanGeneratorTest {
         int budget = (int) (weeklyHours * weeks * 60 * 0.9);
         return new PlanContext(scene, "目标", scene, LocalDate.now().plusDays(daysLeft), daysLeft,
                 BigDecimal.valueOf(weeklyHours), (int) Math.round(weeklyHours * 60 / 7),
-                "BASIC", subjects, "", budget, 1L, 100L);
+                "BASIC", subjects, "", budget, 1L, 100L,
+                "", "", "", "", "");
     }
 
     @Test

@@ -43,6 +43,19 @@ public final class ChatSlotCodec {
     public static final String BASE_LEVEL = "baseLevel";
     public static final String MATERIAL = "referenceMaterial";
 
+    // ===== 模块 D v2 第一波：EXAM 专属维度槽位（配置声明驱动，教资行由第二波补种子） =====
+    public static final String STAGE = "stage";                  // 学段：幼儿园/小学/初中/高中
+    public static final String EXAM_SCOPE = "examScope";         // 备考段：v2 固定笔试
+    public static final String PASSED_SUBJECTS = "passedSubjects"; // 已过科目（逗号分隔，可为空）
+    public static final String INTENSITY = "intensity";          // 目标强度 + 保底科目勾选
+    public static final String MODULE_DIAGNOSIS = "moduleDiagnosis"; // 分模块自评（模块名:状态 列表）
+
+    public static final int STAGE_MAX = 50;
+    public static final int EXAM_SCOPE_MAX = 50;
+    public static final int PASSED_SUBJECTS_MAX = 200;
+    public static final int INTENSITY_MAX = 200;
+    public static final int MODULE_DIAGNOSIS_MAX = 500;
+
     public static final String BASE_LEVEL_SKIPPED = "baseLevelSkipped";
     public static final String K_GOAL_SUGGEST = "_goalTypeSuggest";
     public static final String K_EXAM_VIEW = "_examView";
@@ -54,17 +67,22 @@ public final class ChatSlotCodec {
             GOAL_TYPE, TITLE, SUBJECTS, DEADLINE, WEEKLY_HOURS, BASE_LEVEL);
 
     /** 字段中文名（缺失清单 / 摘要 / GOTO 提示共用） */
-    public static final Map<String, String> FIELD_NAMES = Map.of(
-            GOAL_TYPE, "目标类型",
-            TITLE, "计划名称",
-            SUBJECTS, "备考科目",
-            DEADLINE, "考试日期",
-            WEEKLY_HOURS, "每周投入",
-            BASE_LEVEL, "基础水平",
-            GOAL_DETAIL, "目标详情",
-            MATERIAL, "教材目录",
-            BASE_LEVEL_SKIPPED, "基础水平（已跳过）",
-            EXAM_PROJECTION, "科目确认");
+    public static final Map<String, String> FIELD_NAMES = Map.ofEntries(
+            Map.entry(GOAL_TYPE, "目标类型"),
+            Map.entry(TITLE, "计划名称"),
+            Map.entry(SUBJECTS, "备考科目"),
+            Map.entry(DEADLINE, "考试日期"),
+            Map.entry(WEEKLY_HOURS, "每周投入"),
+            Map.entry(BASE_LEVEL, "基础水平"),
+            Map.entry(GOAL_DETAIL, "目标详情"),
+            Map.entry(MATERIAL, "教材目录"),
+            Map.entry(BASE_LEVEL_SKIPPED, "基础水平（已跳过）"),
+            Map.entry(EXAM_PROJECTION, "科目确认"),
+            Map.entry(STAGE, "学段"),
+            Map.entry(EXAM_SCOPE, "备考段"),
+            Map.entry(PASSED_SUBJECTS, "已过科目"),
+            Map.entry(INTENSITY, "目标强度"),
+            Map.entry(MODULE_DIAGNOSIS, "分模块自评"));
 
     public static final BigDecimal HOURS_MIN = new BigDecimal("0.5");
     public static final BigDecimal HOURS_MAX = new BigDecimal("70");
@@ -78,7 +96,8 @@ public final class ChatSlotCodec {
     private static final Set<String> ALLOWED = Set.of(
             GOAL_TYPE, GOAL_TYPE_LABEL, TITLE, GOAL_DETAIL, SUBJECTS, DEADLINE,
             WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY,
-            BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW);
+            BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW,
+            STAGE, EXAM_SCOPE, PASSED_SUBJECTS, INTENSITY, MODULE_DIAGNOSIS);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -170,6 +189,11 @@ public final class ChatSlotCodec {
                         slots.put(K_EXAM_VIEW, map);
                     }
                 }
+                case STAGE -> putTrimmed(slots, STAGE, v, STAGE_MAX);
+                case EXAM_SCOPE -> putTrimmed(slots, EXAM_SCOPE, v, EXAM_SCOPE_MAX);
+                case PASSED_SUBJECTS -> putTrimmed(slots, PASSED_SUBJECTS, v, PASSED_SUBJECTS_MAX);
+                case INTENSITY -> putTrimmed(slots, INTENSITY, v, INTENSITY_MAX);
+                case MODULE_DIAGNOSIS -> putTrimmed(slots, MODULE_DIAGNOSIS, v, MODULE_DIAGNOSIS_MAX);
                 case MATERIAL -> putTrimmed(slots, MATERIAL, v, MATERIAL_MAX);
                 case K_RETURN_SUMMARY -> {
                     if (Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v))) {
@@ -257,6 +281,27 @@ public final class ChatSlotCodec {
         return str(slots, MATERIAL);
     }
 
+    // ===== v2 EXAM 专属维度读取（未配置时返回 null/空，不阻塞流程） =====
+    public static String stage(Map<String, Object> slots) {
+        return str(slots, STAGE);
+    }
+
+    public static String examScope(Map<String, Object> slots) {
+        return str(slots, EXAM_SCOPE);
+    }
+
+    public static String passedSubjects(Map<String, Object> slots) {
+        return str(slots, PASSED_SUBJECTS);
+    }
+
+    public static String intensity(Map<String, Object> slots) {
+        return str(slots, INTENSITY);
+    }
+
+    public static String moduleDiagnosis(Map<String, Object> slots) {
+        return str(slots, MODULE_DIAGNOSIS);
+    }
+
     public static ChatPendingConfirm pending(Map<String, Object> slots) {
         return toPending(slots.get(K_PENDING));
     }
@@ -323,6 +368,35 @@ public final class ChatSlotCodec {
 
     public static void putMaterial(Map<String, Object> slots, String text) {
         slots.put(MATERIAL, text == null ? "" : cut(text.trim(), MATERIAL_MAX));
+    }
+
+    // ===== v2 EXAM 专属维度写入（空白即清除，避免残留旧值） =====
+    public static void putStage(Map<String, Object> slots, String value) {
+        putOrClear(slots, STAGE, value, STAGE_MAX);
+    }
+
+    public static void putExamScope(Map<String, Object> slots, String value) {
+        putOrClear(slots, EXAM_SCOPE, value, EXAM_SCOPE_MAX);
+    }
+
+    public static void putPassedSubjects(Map<String, Object> slots, String value) {
+        putOrClear(slots, PASSED_SUBJECTS, value, PASSED_SUBJECTS_MAX);
+    }
+
+    public static void putIntensity(Map<String, Object> slots, String value) {
+        putOrClear(slots, INTENSITY, value, INTENSITY_MAX);
+    }
+
+    public static void putModuleDiagnosis(Map<String, Object> slots, String value) {
+        putOrClear(slots, MODULE_DIAGNOSIS, value, MODULE_DIAGNOSIS_MAX);
+    }
+
+    private static void putOrClear(Map<String, Object> slots, String key, String value, int max) {
+        if (value == null || value.isBlank()) {
+            slots.remove(key);
+        } else {
+            slots.put(key, cut(value.trim(), max));
+        }
     }
 
     public static void setPending(Map<String, Object> slots, ChatPendingConfirm pending) {
