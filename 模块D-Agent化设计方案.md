@@ -189,7 +189,6 @@ GOAL_TYPE 识别"教资"（白名单内）
 > **第三波状态（2026-12-06，SKILL 最小实现）**：SKILL 复用同一骨架，**不加考试专属分支**——`GoalDetailHandler` 仅 EXAM 走 `EXAM_PROFILE`，SKILL 直接进 `SUBJECT_CONFIRM`。练习频率作为 ASSESS 阶段内一问采集（`ChatSlotCodec` 槽位 `practiceFrequency` + `exam_dimensions` 同名单键），零流转改动。`SKILL_PLAN` v2 入库并激活（`seed_prompt_skill_v2.sql` + `seed_prompt_skill_activate.sql`，v1 保留可回滚）：新增占位符 `{practiceFrequency}`（`PlanContext` 第 7 字段），并按频率约束单任务时长（每日 20~45 / 隔日 30~60 / 周末集中 45~90，均 ≤90 分钟）。话术全部进 `StageTexts`（`PRACTICE_FREQUENCY_ASK` / `PRACTICE_FREQUENCY_OPTIONS` / `practiceFrequencyOk`）。
 
 ### 6.2 L2 校验增项（PlanRuleValidator）
-
 在现有六项校验基础上追加（EXAM 场景）：
 1. **科目覆盖率**：目标科目集合中每个科目都有任务（已过科目除外）——漏一科即不合格
 2. **模块覆盖**：每科目至少 1 个模块有任务
@@ -353,9 +352,17 @@ LLM 生成意图层计划（阶段+任务，无日期）
 - 面试/全流程备考计划形态（话术拒绝已就位）→ 后续版本
 - `plan/dispatch/`、`plan/replan/`、`RulePlanGenerator`、认证/RBAC → 全程零改动（红线 §9.1）
 
----
+#### 收尾包落地状态（2026-12-06，backlog 三小修 + 30 用例 v2 基线）
 
-## 8. 新场景接入指南（后续接手者照此清单填空）
+**修 1 · subjects 空集防御**：`ChatSlotCodec.subjectsExcludingPassed` 不再"全空保留原列表"，纯过滤可返回空集；双拦截——主路径在 `ChatConfirmOps.setExamDimensions` 提交已过科目时判定（科目全集 = 学段收敛后的建议清单，与维度选项同源），全覆盖则清值重问、不推进（复用面试段拒绝模式），话术 `StageTexts.PASSED_COVERS_ALL`；兜底在 `PlanChatGenerateService.prepare` 落库前再查，命中则回跳 EXAM_PROFILE、零计划落库。新增 `PassedSubjectsGuardTest`（5 用例），`ExamTeacherScenarioTest` 旧断言随行为变更更新。
+
+**修 2 · Flaky 时钟注入**：根因是 `ManualPlanService.checkin` 用墙钟校验"补记时间不得晚于当前时间"，测试硬编码当天 09:00 → 09:00 前跑必挂；`CheckinStatService.recalcRange/currentStreak` 各自取 `LocalDate.now()` 有跨午夜风险。两服务加 `Clock`（原构造器 `@Autowired` 委托系统时钟，新增带 Clock 构造器），`checkinRecalculatesAndWritesStatSnapshot` 固定 2026-06-15 12:00。附带坑：`CheckinStatServiceTest` 的 `@InjectMocks` 会选大构造器注入 null Clock，已改显式两参构造。另澄清：此前基线里的 `Skipped: 1` 是 `LlmBatchRunnerTest` 的 `-Dllm.batch=true` 门控，与本 flaky 无关。
+
+**修 3 · 环境变量卫生**：`run.ps1` 加 `-Generator llm|rule` 参数（进程级显式指定），启动时打印生效取值与来源（参数 > 环境变量 > yml 默认 rule）；`time-planner/README.md` 加「生成器取值与冒烟注意」；本机用户级 `TIMEPLANNER_PLAN_GENERATOR` 已清除（需重启 IDE/终端生效）。
+
+**回归**：`mvn test` 280 用例 0 失败 0 错误（274 → 280，+5 守卫 +1 v2 跑批器门控）。
+
+**30 用例 v2 基线**：见《模块D-v2-30用例基线报告.md》；执行器 `LlmV2BatchRunnerTest`（串行，逐用例 CSV + 控制台汇总），统计 SQL `db/analysis_v2_baseline.sql`（只读可复现）。核心结果：**一次解析成功率 30/30=100%、最终可用率 100%、RULE 降级 0、FAILED 0**；计划级墙钟 P50=14.1s / P95=20.1s；token 均值 prompt 1098 / completion 3731；L2 触发集中在任务上限裁剪（3）与预算缩放（3 用例），增项告警为模块覆盖（7）与保底强度未落地（3/3 保底用例，已记为模板改进点）。
 
 > 接手新场景（如考研）前阅读顺序：本文档 →《AI协作规范-接手指南.md》→ 教资场景已实现代码（参照样本）。
 
