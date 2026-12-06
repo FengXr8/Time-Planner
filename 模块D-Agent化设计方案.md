@@ -96,7 +96,7 @@ v2 只动**收集侧 + 生成提示词 + 确认流**；排程、重排、规则�
 | EXAM 专属 | **目标强度** | 枚举 + 科目勾选 | 选项 | 全过 / 分科求稳 / 保底过 N 科；规则 = 勾选科目 priority 上调、未勾降为可选（**规则由用户自选科目，系统不替用户决定保哪科**） |
 | EXAM 专属 | **诊断自评** | 网格控件（一轮完成） | 控件 | 按四级科目模块逐个自评（没学过/学过忘了/较熟）+ 错题类型多选；**不占对话轮数，做成一个多选/网格控件** |
 | SKILL 专属 | 训练条目 | 自由文本 | 用户 | 无官方数据 |
-| SKILL 专属 | 练习频率偏好 | 枚举 | 选项 | 每天练 / 隔天练 |
+| SKILL 专属 | 练习频率偏好 | 枚举 | 选项 | 每日 / 隔日 / 周末集中（v2 落地：ASSESS 阶段内一问，不新增阶段；口语「每天/隔天/周末/随便」走兜底匹配） |
 | ~~砍掉~~ | ~~时段偏好~~ | — | — | **已评估砍掉**：排程按日总量装箱、一天内任务顺序不由排程器决定，该维度只有提示词软收益；轮数预算紧张（依据见 §9.3） |
 
 > **专属维度通用性规则**：EXAM 专属维度只是"骨架级槽位"，**其出现与否与取值范围由三级考试的 exam_type_config 声明**，Stage Handler 按配置动态渲染问句——配置里没有的维度直接跳过（如考研不问学段、四六级不问备考段），有就问。**代码中不得硬编码任何考试的维度取值**；每个考试可声明自己的维度集与选项（如考研的"学段"替换为"院校专业+学硕/专硕"，考公的"备考段"=笔试/面试）。后续新增考试与教资取值冲突时，一律走配置声明解决，不改流程骨架。
@@ -186,6 +186,8 @@ GOAL_TYPE 识别"教资"（白名单内）
 >
 > **第二波状态（2026-12-06）**：`EXAM_PLAN` v2 已激活（`seed_prompt_exam_activate_v2.sql`，v1 保留可回滚）；5 个占位符接真值——`study_plan.exam_dimensions` JSON 单列 → `PlanContext.from()` → `toMap()`；实测 LLM 生成 52 任务（≤60），已过科目任务为 0。RULE 兜底（红线不改）不产出 `taskType`（NULL），故其二至四项约束不生效，属预期。
 
+> **第三波状态（2026-12-06，SKILL 最小实现）**：SKILL 复用同一骨架，**不加考试专属分支**——`GoalDetailHandler` 仅 EXAM 走 `EXAM_PROFILE`，SKILL 直接进 `SUBJECT_CONFIRM`。练习频率作为 ASSESS 阶段内一问采集（`ChatSlotCodec` 槽位 `practiceFrequency` + `exam_dimensions` 同名单键），零流转改动。`SKILL_PLAN` v2 入库并激活（`seed_prompt_skill_v2.sql` + `seed_prompt_skill_activate.sql`，v1 保留可回滚）：新增占位符 `{practiceFrequency}`（`PlanContext` 第 7 字段），并按频率约束单任务时长（每日 20~45 / 隔日 30~60 / 周末集中 45~90，均 ≤90 分钟）。话术全部进 `StageTexts`（`PRACTICE_FREQUENCY_ASK` / `PRACTICE_FREQUENCY_OPTIONS` / `practiceFrequencyOk`）。
+
 ### 6.2 L2 校验增项（PlanRuleValidator）
 
 在现有六项校验基础上追加（EXAM 场景）：
@@ -212,6 +214,12 @@ LLM 生成意图层计划（阶段+任务，无日期）
 - 前端：计划树编辑 UI（现有"摘要单项修改"的扩展版：阶段卡片 + 任务行增删改）
 - 论文口径：**AI 起草、人类定稿、算法执行**——三方分工在答辩里是完整闭环
 
+> **第三波落地状态（2026-12-06）**：**不新增 EDITING 阶段**——确认页本身就是编辑态（零流转改动）。后端直接复用既有接口：`PUT /api/plans/{id}`（`updateTree`，DRAFT 限定全量替换）+ `POST /api/plans/{id}/confirm`（DRAFT→CONFIRMED 并按最终树交贪心排程，重复确认幂等 `isNew=false`），**排程器输入与实现零改动**。前端 `PlanPreviewStep.vue` 已是完整行内编辑（阶段折叠 + 任务表格增删改 + 计划参数就地改 + 保存/下发），本波只补「任务类型」列并把 `taskType` 随树保存。
+>
+> **同波修复真 bug**：`PlanTreeUpdateRequest.TaskItem` 缺 `taskType` 字段、`updateTree` 重建 `TaskSuggestion` 用 5 参构造器 → 用户改任一任务即导致整棵树 `task_type` 被清空。已补字段 + 改 6 参 `TaskType.from(...)` 重建，并回读 `PlanDetailVO.TaskVO.taskType` 供编辑态回显。
+>
+> 下发确认弹窗文案：**「确认后开始排程，任务内容仍可在待办页调整」**（不写"结构将不可再改"——排程后任务仍可在待办页打卡/调整，避免用户误解为完全锁死）。
+
 ### 6.4 排程层（不动）
 
 贪心排程器（均摊装填：留复习预算 → 满容量 → 空日独占）照旧。日容量 = 用户申报周投入折算 + 10% 预算缓冲 + 单日硬顶。**时段偏好已砍，排程不感知时段。**
@@ -230,6 +238,8 @@ LLM 生成意图层计划（阶段+任务，无日期）
 ```
 
 > 第二波完成后**先补第三波再铺第四波**：论文里两级分类是核心设计，只有 EXAM 一条腿时分类模型等于没验证。
+>
+> **第三波已完成（2026-12-06）**：SKILL 最小实现（练习频率 + `SKILL_PLAN` v2）+ 确认前手动编辑（复用 `PUT /plans/{id}`，含 taskType 清空 bug 修复）+ 前端方案卡/诊断网格/计划树编辑态。`mvn test` 274 用例全绿。第四波（其他考试铺数据）未开始。
 
 ### 7.2 第一/二波预测文件清单（Trae 按本节执行）
 
@@ -308,6 +318,40 @@ LLM 生成意图层计划（阶段+任务，无日期）
 - `plan/dispatch/`、`plan/replan/`、`RulePlanGenerator`、认证/RBAC → 全程零改动（红线 §9.1）
 
 > 验收：`mvn test` 264 用例 0 失败 0 错误（较第一波 247 +17，零回归）。
+
+#### 第三波落地状态（2026-12-06，SKILL 最小实现 + 确认前手动编辑，274 用例全绿）
+
+**已落地（纯新增）**
+- `db/seed_prompt_skill_v2.sql`：`SKILL_PLAN` v2 行（`{practiceFrequency}` 占位符 + 按频率切分时长约束），`is_active=0`
+- `db/seed_prompt_skill_activate.sql`：同 code 全置 0 → v2 置 1，附回滚语句
+- `chat/SkillFlowTest.java`（6 用例）、`chat/DiagnosisViewTest.java`（3 用例）
+
+**已落地（接入点修改）**
+- `dto/PlanTreeUpdateRequest`：`TaskItem` 加 `taskType`（`@Size(max=16)`）；`service/StudyPlanService.updateTree` 改用 6 参 `TaskType.from(...)` 重建 `TaskSuggestion`，`PlanDetailVO.TaskVO` 回读 `taskType`（**修复整树 taskType 清空 bug**）
+- `chat/ChatSlotCodec`：加 `practiceFrequency` 槽位（键/白名单/解析/读写器/`FIELD_NAMES`/`examDimensions` 末位）
+- `chat/ChatViews`：ASSESS 分支按场景分流（SKILL → `CHOICE_LIST` + `mode=PRACTICE_FREQUENCY`，EXAM → 基础水平）；`diagnosisView` 下发 `DIAGNOSIS_GRID`（modules/states/selected）；`withPlaceholder` 统一自由输入出口
+- `chat/stage/StageTexts`：`DIAGNOSIS_STATES`、`PRACTICE_FREQUENCY_ASK/OPTIONS`、`practiceFrequencyOk`
+- `chat/stage/handler/AssessHandler`：SKILL 频率追问分支（`GoalType.parseOrNull(...).toPlanGoalType()` 判定场景，非字符串比较）+ 口语匹配兜底
+- `dto/PlanContext`：第 7 字段 `practiceFrequency`（`from`/`toMap`）
+- 前端：`chat/chatText.js`（`slotRows` 维度行 + `diagnosisSummary`）、`chat/StageControl.vue`（`DIMENSION` 维度 chips + `DIAGNOSIS_GRID` 三态网格）、`PlanPreviewStep.vue`（任务类型列 + 下发弹窗文案）
+
+**端到端冒烟（本地库 + 真实应用）**
+
+| 计划 | 场景 | 生成器 | 任务数 | 有 taskType | 编辑后 | 模板 | 状态 |
+|---|---|---|---|---|---|---|---|
+| 200 | 教资 EXAM（全流程） | LLM | 56 | 56（输入 20 / 做题 20 / 背诵 9 / 输出 7） | **56（未丢）** | `EXAM_PLAN` v2 | CONFIRMED |
+| 201 | 教资 EXAM（全流程） | RULE | 60 | 0（预期，RULE 不产出类型） | 0 | — | CONFIRMED |
+| 202 | SKILL（OTHER 入口） | LLM | 43 | — | — | `SKILL_PLAN` v2 | DRAFT，`goal_type=SKILL`、`exam_dimensions.practiceFrequency=隔日` |
+
+- 计划 200 用 `PUT /api/plans/200` 改标题后复读：`taskType` 计数前后均 **56** —— 即 A4 回归点 3（编辑不丢类型）通过
+- `llm_call_log` join `prompt_template`：计划 200 → `EXAM_PLAN v2`、计划 202 → `SKILL_PLAN v2`，`parse_success=1`、`final_source=LLM`
+- 前端 `npm run build` 通过（仅 chunk 体积警告）
+- `mvn test` 274 用例 0 失败 0 错误 1 跳过（较第二波 264 +10，零回归）
+
+**本波明确不做**
+- 第四波（考研/考公/四六级铺配置行）未开始
+- 面试/全流程备考计划形态（话术拒绝已就位）→ 后续版本
+- `plan/dispatch/`、`plan/replan/`、`RulePlanGenerator`、认证/RBAC → 全程零改动（红线 §9.1）
 
 ---
 
