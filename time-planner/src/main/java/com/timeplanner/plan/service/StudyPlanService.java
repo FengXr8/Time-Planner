@@ -188,6 +188,7 @@ public class StudyPlanService {
                 tvo.setCompletionCriteria(t.getCompletionCriteria());
                 tvo.setEstMinutes(t.getEstMinutes());
                 tvo.setPriority(t.getPriority());
+                tvo.setTaskType(t.getTaskType());
                 tvo.setStatus(t.getStatus());
                 tvo.setCompletedAt(t.getCompletedAt());
                 return tvo;

@@ -79,6 +79,8 @@ public class PlanTreeService {
                 task.setCompletionCriteria(ts.completionCriteria());
                 task.setEstMinutes(ts.estMinutes());
                 task.setPriority(ts.priority());
+                // v2：任务类型落库（结构化载体；null 表示 RULE 兜底/手工编辑未标注）
+                task.setTaskType(ts.taskType() == null ? null : ts.taskType().name());
                 task.setStatus(PlanTask.STATUS_PENDING);
                 taskMapper.insert(task);
             }

@@ -1,8 +1,8 @@
--- 模块 D v2 第一波：提示词新版本行（入库不激活，is_active=0，v1 行保持激活）
--- 红线：提示词全入 prompt_template 表，不硬编码；新版本行先入库，待第二波联调通过后再切 is_active。
+-- 模块 D v2：提示词新版本行（新库入库不激活；已存在的同版本行只同步模板文本，不改 is_active）
+-- 红线：提示词全入 prompt_template 表，不硬编码；激活/回滚统一由 seed_prompt_exam_activate_v2.sql 负责。
 USE time_planner;
 
-INSERT IGNORE INTO `prompt_template`
+INSERT INTO `prompt_template`
 (`code`, `version`, `scene`, `template_text`, `strategy_group`, `is_active`, `remark`) VALUES
 
 -- CHAT_GOAL_TYPE_SUGGEST v2：新增 UNSUPPORTED 输出类 + 白名单边界（考研/考公/教资/四六级 + 技能开放输入）
@@ -53,7 +53,7 @@ NULL, 0, '模块D v2：分类加白名单与 UNSUPPORTED 输出类（未激活�
 ## 领域约束（必须全部满足）
 1. 阶段数量 3~5 个，阶段间目标递进（如：基础巩固 → 强化训练 → 真题演练 → 考前冲刺）。
 2. 任务粒度到节级：标题格式为「科目·模块·章节：动作」（示例：科目一·职业理念：材料分析高频考点精讲+真题），禁止复习数学这类笼统任务。
-3. 每个任务标注任务类型（输入/做题/背诵/输出）：自评学过忘了的模块偏做题与背诵，较熟的模块偏输出与真题。
+3. 每个任务必须输出 taskType 字段，取值只能是 INPUT(输入) / PRACTICE(做题) / RECITE(背诵) / OUTPUT(输出) 之一；自评学过忘了的模块偏 PRACTICE 与 RECITE，较熟的模块偏 OUTPUT 与真题。标题不要加【输入】这类前缀。
 4. 每个任务必须是单日可完成的原子学习单元，时长 30~180 分钟。
 5. priority 取值：1=核心必做（约占任务量60%）、2=重要（约30%）、3=可选（约10%）。
 6. 已过科目不生成任务；目标强度映射：保底勾选科目任务量上调、未勾科目降为 priority=3。
@@ -62,4 +62,10 @@ NULL, 0, '模块D v2：分类加白名单与 UNSUPPORTED 输出类（未激活�
 9. 若 {daysLeft} < 30 天，压缩阶段数与任务总量，优先保真题演练与高频考点。
 10. 不要输出任何具体日期，日期由系统排程器分配；你只负责学什么、学多久、什么优先级。
 11. 严格按指定格式输出 JSON，不输出 JSON 以外的任何内容（包括解释与Markdown代码块标记）。',
-NULL, 0, '模块D v2：EXAM 生成模板加新占位符与节级/任务类型约束（未激活，v1 仍生效）');
+NULL, 0, '模块D v2：EXAM 生成模板加新占位符与节级/任务类型约束（未激活，v1 仍生效）')
+ON DUPLICATE KEY UPDATE
+  `template_text` = VALUES(`template_text`),
+  `remark`        = VALUES(`remark`);
+
+-- 说明：ON DUPLICATE KEY UPDATE 只同步模板文本与描述，不改 is_active（激活/回滚见
+--       seed_prompt_exam_activate_v2.sql），因此本文件可重复执行且不会改变线上生效版本。

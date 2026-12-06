@@ -49,6 +49,9 @@ public class PlanTask {
     /** 1-核心 2-重要 3-可选 */
     private Integer priority;
 
+    /** 任务类型（INPUT/PRACTICE/RECITE/OUTPUT；RULE 兜底与手工计划为 NULL，不参与 L2 校验） */
+    private String taskType;
+
     /** 已下发到的日期（NULL=未下发） */
     private LocalDate dispensedDate;
 

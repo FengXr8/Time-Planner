@@ -4,6 +4,7 @@ import com.timeplanner.plan.dto.PlanContext;
 import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
 import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
+import com.timeplanner.plan.dto.suggestion.TaskType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -147,7 +148,8 @@ public class PlanRuleValidator {
                     priorityFixed++;
                     pri = 2;
                 }
-                tasks.add(new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(), est, pri));
+                tasks.add(new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(), est, pri,
+                        t.taskType()));
             }
             normalized.add(new PhaseSuggestion(p.name(), p.goal(), tasks));
         }
@@ -168,7 +170,8 @@ public class PlanRuleValidator {
                 List<TaskSuggestion> tasks = p.tasks().stream()
                         .map(t -> new TaskSuggestion(t.subject(), t.title(), t.completionCriteria(),
                                 Math.max(minMinutes, Math.min(maxMinutes,
-                                        (int) Math.round(t.estMinutes() * ratio))), t.priority()))
+                                        (int) Math.round(t.estMinutes() * ratio))), t.priority(),
+                                t.taskType()))
                         .toList();
                 scaled.add(new PhaseSuggestion(p.name(), p.goal(), tasks));
             }
@@ -211,8 +214,6 @@ public class PlanRuleValidator {
 
     /* ------------------------------ §6.2 v2 EXAM 增项 ------------------------------ */
 
-    private static final List<String> TASK_TYPES = List.of("输入", "做题", "背诵", "输出");
-
     /**
      * L2 增项（设计文档 §6.2）。全部为"可解析才校验"：槽位为空、任务未标注类型、
      * 科目/模块无法匹配时一律跳过 —— 保证表单通道、存量计划与 RULE 兜底计划不被误报。
@@ -245,20 +246,20 @@ public class PlanRuleValidator {
             }
         }
 
-        // 3. 任务类型分布：已标注类型的任务不允许清一色"输入"
-        Map<String, Integer> byType = new LinkedHashMap<>();
+        // 3. 任务类型分布：读结构化 taskType（不做标题正则解析），已标注任务不允许清一色"输入"
+        Map<TaskType, Integer> byType = new LinkedHashMap<>();
         int marked = 0;
         for (PhaseSuggestion p : phases) {
             for (TaskSuggestion t : p.tasks()) {
-                String type = taskType(t.title());
-                if (type != null) {
+                if (t.taskType() != null) {
                     marked++;
-                    byType.merge(type, 1, Integer::sum);
+                    byType.merge(t.taskType(), 1, Integer::sum);
                 }
             }
         }
-        if (marked >= 3 && byType.getOrDefault("做题", 0) == 0
-                && byType.getOrDefault("背诵", 0) == 0 && byType.getOrDefault("输出", 0) == 0) {
+        if (marked >= 3 && byType.getOrDefault(TaskType.PRACTICE, 0) == 0
+                && byType.getOrDefault(TaskType.RECITE, 0) == 0
+                && byType.getOrDefault(TaskType.OUTPUT, 0) == 0) {
             warnings.add("任务类型单一：已标注的 " + marked
                     + " 条任务全部为「输入」类，缺少做题/背诵/输出，建议在预览页补充");
         }
@@ -352,18 +353,6 @@ public class PlanRuleValidator {
             }
         }
         return out;
-    }
-
-    /** 任务标题前缀约定：【输入】/【做题】/【背诵】/【输出】（兼容 [] 与冒号写法），未标注返回 null */
-    private static String taskType(String title) {
-        String t = title == null ? "" : title.trim();
-        for (String type : TASK_TYPES) {
-            if (t.startsWith("【" + type + "】") || t.startsWith("[" + type + "]")
-                    || t.startsWith(type + "：") || t.startsWith(type + ":")) {
-                return type;
-            }
-        }
-        return null;
     }
 
     private static int minMinutes(String scene) {

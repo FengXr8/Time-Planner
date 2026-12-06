@@ -4,6 +4,7 @@ import com.timeplanner.plan.dto.PlanContext;
 import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
 import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
+import com.timeplanner.plan.dto.suggestion.TaskType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -50,18 +51,31 @@ class PlanRuleValidatorV2Test {
     }
 
     @Test
-    @DisplayName("任务类型分布：已标注任务清一色「输入」时提示补充做题/背诵/输出")
+    @DisplayName("任务类型分布：taskType 结构化值全为 INPUT 时提示补充做题/背诵/输出（不依赖标题前缀）")
     void allInputTasksIsWarned() {
         PlanSuggestion s = suggestion(
                 phase("基础", List.of(
-                        task("综合素质", "【输入】职业理念：教育观精讲", 60, 2),
-                        task("综合素质", "【输入】文化素养：常识串讲", 60, 2))),
-                phase("强化", List.of(task("综合素质", "【输入】基本能力：写作讲解", 60, 2))),
-                phase("冲刺", List.of(task("综合素质", "【输入】职业道德：规范讲解", 60, 2))));
+                        task("综合素质", "职业理念：教育观精讲", 60, 2, TaskType.INPUT),
+                        task("综合素质", "文化素养：常识串讲", 60, 2, TaskType.INPUT))),
+                phase("强化", List.of(task("综合素质", "基本能力：写作讲解", 60, 2, TaskType.INPUT))),
+                phase("冲刺", List.of(task("综合素质", "职业道德：规范讲解", 60, 2, TaskType.INPUT))));
 
         var vr = validator.validate(s, ctx(List.of("综合素质"), "", ""));
 
         assertThat(vr.warnings()).anyMatch(w -> w.contains("任务类型单一"));
+    }
+
+    @Test
+    @DisplayName("任务类型分布：taskType 为 null（RULE 兜底/手工计划）时不参与校验、不误报")
+    void nullTaskTypeIsSkipped() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(task("综合素质", "职业理念：教育观精讲", 60, 2))),
+                phase("强化", List.of(task("综合素质", "基本能力：写作训练", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "职业道德：规范背诵", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质"), "", ""));
+
+        assertThat(vr.warnings()).noneMatch(w -> w.contains("任务类型单一"));
     }
 
     @Test
@@ -85,12 +99,12 @@ class PlanRuleValidatorV2Test {
     @DisplayName("增项合规：科目/模块全覆盖、类型多样、保底科目为核心 → 无增项警告")
     void compliantExamPlanHasNoV2Warning() {
         PlanSuggestion s = suggestion(
-                phase("基础", List.of(task("综合素质", "【输入】职业理念：教育观精讲", 60, 1),
-                        task("教育知识与能力", "【输入】教育学基础：框架梳理", 60, 2))),
-                phase("强化", List.of(task("综合素质", "【做题】职业理念：真题训练", 60, 1),
-                        task("教育知识与能力", "【做题】德育：案例分析", 60, 2))),
-                phase("冲刺", List.of(task("综合素质", "【背诵】职业道德：规范背诵", 60, 1),
-                        task("教育知识与能力", "【输出】教学：设计题输出", 60, 2))));
+                phase("基础", List.of(task("综合素质", "职业理念：教育观精讲", 60, 1, TaskType.INPUT),
+                        task("教育知识与能力", "教育学基础：框架梳理", 60, 2, TaskType.INPUT))),
+                phase("强化", List.of(task("综合素质", "职业理念：真题训练", 60, 1, TaskType.PRACTICE),
+                        task("教育知识与能力", "德育：案例分析", 60, 2, TaskType.PRACTICE))),
+                phase("冲刺", List.of(task("综合素质", "职业道德：规范背诵", 60, 1, TaskType.RECITE),
+                        task("教育知识与能力", "教学：设计题输出", 60, 2, TaskType.OUTPUT))));
 
         var vr = validator.validate(s, ctx(List.of("综合素质", "教育知识与能力"),
                 "保底:综合素质", "职业理念:较熟,教育学基础:没学过"));
@@ -116,6 +130,11 @@ class PlanRuleValidatorV2Test {
     }
 
     private static TaskSuggestion task(String subject, String title, int minutes, int priority) {
-        return new TaskSuggestion(subject, title, "完成并自检", minutes, priority);
+        return task(subject, title, minutes, priority, null);
+    }
+
+    private static TaskSuggestion task(String subject, String title, int minutes, int priority,
+                                       TaskType taskType) {
+        return new TaskSuggestion(subject, title, "完成并自检", minutes, priority, taskType);
     }
 }
