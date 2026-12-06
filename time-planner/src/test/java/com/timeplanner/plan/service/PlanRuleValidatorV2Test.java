@@ -118,7 +118,7 @@ class PlanRuleValidatorV2Test {
     private static PlanContext ctx(List<String> subjects, String intensity, String moduleDiagnosis) {
         return new PlanContext("EXAM", "教资笔试", "EXAM", LocalDate.now().plusDays(90), 90,
                 new BigDecimal("14"), 120, "BASIC", subjects, "", 10000, 1L, 1L,
-                "高中", "笔试", "", intensity, moduleDiagnosis);
+                "高中", "笔试", "", intensity, moduleDiagnosis, "");
     }
 
     private static PlanSuggestion suggestion(PhaseSuggestion... phases) {

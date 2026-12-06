@@ -33,7 +33,9 @@ public record PlanContext(
         String examScope,
         String passedSubjects,
         String intensity,
-        String moduleDiagnosis
+        String moduleDiagnosis,
+        // 模块 D v2 第三波：SKILL 专属采集维度（练习频率偏好，{practiceFrequency}）
+        String practiceFrequency
 ) {
 
     /** 由 study_plan 行构造（提示词渲染只取 toMap() 中的目标四元组与投入参数） */
@@ -54,7 +56,7 @@ public record PlanContext(
                 p.getReferenceMaterial() == null ? "" : p.getReferenceMaterial(),
                 budget, p.getUserId(), p.getId(),
                 dim(dims, "stage"), dim(dims, "examScope"), dim(dims, "passedSubjects"),
-                dim(dims, "intensity"), dim(dims, "moduleDiagnosis"));
+                dim(dims, "intensity"), dim(dims, "moduleDiagnosis"), dim(dims, "practiceFrequency"));
     }
 
     /** 维度取值：缺失一律空串（模板占位符渲染不会出现 null） */
@@ -82,6 +84,8 @@ public record PlanContext(
         m.put("passedSubjects", passedSubjects == null ? "" : passedSubjects);
         m.put("intensity", intensity == null ? "" : intensity);
         m.put("moduleDiagnosis", moduleDiagnosis == null ? "" : moduleDiagnosis);
+        // v2 SKILL 专属占位符（练习频率偏好）
+        m.put("practiceFrequency", practiceFrequency == null ? "" : practiceFrequency);
         return m;
     }
 }

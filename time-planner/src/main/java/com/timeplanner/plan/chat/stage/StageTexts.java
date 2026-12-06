@@ -226,9 +226,20 @@ public final class StageTexts {
     public static final String MATERIAL_DEFAULT_HINT =
             "我已按该考试的官方大纲模块预置了节级目录，直接点「跳过这一步」即可使用；也可以粘贴自己的目录替换它。";
     public static final String DIAGNOSIS_ASK = "请对下面每个模块选择掌握程度，薄弱模块会在计划里前置并多排任务。";
+    /** 诊断网格三态（前端按此渲染，不硬编码；顺序即由弱到强） */
+    public static final List<String> DIAGNOSIS_STATES = List.of("没学过", "学过忘了", "较熟");
     public static final String DIAGNOSIS_SKIP = "这次先不做模块自评，系统会按通用难度安排。";
     public static final String DIAGNOSIS_DONE = "模块自评已记下，薄弱模块会在计划里前置。有教材目录或考纲要点吗？可以粘贴，也可以跳过。";
     public static final String EXAM_DIMENSIONS_SAVED = "考试维度已记下。";
+
+    /** 练习频率偏好（SKILL 专属，模板占位符 {practiceFrequency}；跳过考试配置分支） */
+    public static final String PRACTICE_FREQUENCY_ASK =
+            "你希望怎么安排练习节奏？选一个最贴近你日常的，我会按它切分任务时长。";
+    public static final List<String> PRACTICE_FREQUENCY_OPTIONS = List.of("每日", "隔日", "周末集中");
+
+    public static String practiceFrequencyOk(String label) {
+        return "好，按「" + label + "」来安排练习。";
+    }
 
     public static final String EXAM_PROJECTION_STALE =
             "科目资料已变更，请重新确认科目后再生成。";

@@ -52,6 +52,29 @@
         </el-button>
       </div>
 
+      <!-- v2：配置声明的待问维度（学段/备考段/已过科目/目标强度） -->
+      <div v-else-if="v.payload?.mode === 'DIMENSION' && v.payload.pendingDimension" class="dimension-pick">
+        <div class="dim-label">{{ v.payload.pendingDimension.label }}</div>
+        <div class="chips">
+          <button
+            v-for="opt in v.payload.pendingDimension.options"
+            :key="opt"
+            type="button"
+            class="chip"
+            :class="{ sel: dimPicked.includes(opt) }"
+            :disabled="busy"
+            @click="dimOption(opt)"
+          >
+            {{ opt }}
+          </button>
+        </div>
+        <div v-if="v.payload.pendingDimension.multi" class="row-actions">
+          <el-button type="primary" size="small" :loading="busy" :disabled="!canSubmitDimension" @click="submitDimension">
+            确认该项 →
+          </el-button>
+        </div>
+      </div>
+
       <!-- 科目输入（文本多行） -->
       <div v-else class="subject-input-area">
         <div v-if="v.payload?.subjectSuggestion?.length" class="suggestion">
@@ -122,6 +145,34 @@
       >
         确认 →
       </button>
+    </div>
+
+    <!-- v2：分模块自评网格（模块清单与三态由后端下发，不硬编码） -->
+    <div v-else-if="v.control === 'DIAGNOSIS_GRID'" class="diagnosis-grid">
+      <div class="diag-head">
+        <small>共 {{ diagModules.length }} 个模块，已选 {{ diagPickedCount }} 个</small>
+        <button type="button" class="link-btn" :disabled="busy" @click="allDiagWeak">全部没学过</button>
+      </div>
+      <div v-for="m in diagModules" :key="m" class="diag-row">
+        <span class="diag-name">{{ m }}</span>
+        <span class="diag-states">
+          <button
+            v-for="st in diagStateOptions"
+            :key="st"
+            type="button"
+            class="state-btn"
+            :class="{ sel: diagStates[m] === st }"
+            :disabled="busy"
+            @click="setDiag(m, st)"
+          >
+            {{ st }}
+          </button>
+        </span>
+      </div>
+      <div class="row-actions">
+        <el-button size="small" :disabled="busy" @click="skipDiagnosis">跳过</el-button>
+        <el-button type="primary" size="small" :loading="busy" @click="submitDiagnosis">完成</el-button>
+      </div>
     </div>
 
     <!-- 带说明的竖排单选 -->
@@ -318,8 +369,7 @@ const canSubmitFields = computed(() => {
   })
 })
 
-const MISSING_TEXT = {
-  goalType: '目标类型',
+const MISSING_TEXT = {  goalType: '目标类型',
   title: '计划名称',
   subjects: '备考科目',
   deadline: '考试日期',
@@ -339,6 +389,65 @@ const v = computed(() => {
 
 const options = computed(() => v.value?.options || [])
 const rows = computed(() => slotRows(props.slots))
+
+/* ---------------- v2：维度逐问 / 诊断网格 ---------------- */
+const dimPicked = ref([])
+const dimOption = (opt) => {
+  const pending = v.value?.payload?.pendingDimension
+  if (!pending?.key) return
+  if (!pending.multi) {
+    emit('confirm', { opKind: 'SET_EXAM_DIMENSIONS', payload: { [pending.key]: opt } })
+    return
+  }
+  const i = dimPicked.value.indexOf(opt)
+  if (i >= 0) dimPicked.value.splice(i, 1)
+  else dimPicked.value.push(opt)
+}
+const canSubmitDimension = computed(() => dimPicked.value.length > 0 && !props.busy)
+const submitDimension = () => {
+  const pending = v.value?.payload?.pendingDimension
+  if (!pending?.key || !dimPicked.value.length) return
+  emit('confirm', { opKind: 'SET_EXAM_DIMENSIONS', payload: { [pending.key]: dimPicked.value.join('、') } })
+}
+
+const diagStates = ref({})
+const diagModules = computed(() => v.value?.payload?.modules || [])
+const diagStateOptions = computed(() => v.value?.payload?.states || [])
+const parseDiagnosis = (text) => {
+  const map = {}
+  String(text || '').split(/[,，;；\n]+/).forEach((part) => {
+    const idx = part.indexOf(':') >= 0 ? part.indexOf(':') : part.indexOf('：')
+    if (idx > 0) map[part.slice(0, idx).trim()] = part.slice(idx + 1).trim()
+  })
+  return map
+}
+watch(
+  () => v.value?.payload?.modules,
+  (mods) => {
+    if (!mods?.length) return
+    const selected = parseDiagnosis(v.value?.payload?.selected)
+    const next = {}
+    mods.forEach((m) => { next[m] = selected[m] || '' })
+    diagStates.value = next
+  },
+  { immediate: true }
+)
+const diagPickedCount = computed(() => Object.values(diagStates.value).filter(Boolean).length)
+const setDiag = (module, state) => { diagStates.value[module] = state }
+const allDiagWeak = () => {
+  const weakest = diagStateOptions.value[0]
+  if (!weakest) return
+  const next = {}
+  diagModules.value.forEach((m) => { next[m] = weakest })
+  diagStates.value = next
+}
+const submitDiagnosis = () => {
+  const parts = diagModules.value.filter((m) => diagStates.value[m]).map((m) => `${m}:${diagStates.value[m]}`)
+  emit('confirm', { opKind: 'SET_DIAGNOSIS', payload: { moduleDiagnosis: parts.join(',') } })
+}
+const skipDiagnosis = () => {
+  emit('confirm', { opKind: 'SET_DIAGNOSIS', payload: { moduleDiagnosis: '' } })
+}
 const canConfirmSubjects = computed(
   () => subjectDraft.value.filter(s => String(s).trim()).length > 0 && !props.busy
 )
@@ -529,6 +638,21 @@ const rejectExamSubjects = () => {
 
 <style scoped>
 .stage-control { padding: 0 18px 12px; }
+
+.dimension-pick .dim-label { font-weight: 600; margin-bottom: 8px; }
+.diagnosis-grid .diag-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.diagnosis-grid .diag-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 6px 0; border-bottom: 1px dashed #eef2f7;
+}
+.diagnosis-grid .diag-name { font-size: 13px; color: #334155; }
+.diagnosis-grid .diag-states { display: flex; gap: 6px; flex-shrink: 0; }
+.diagnosis-grid .state-btn {
+  border: 1px solid #dce4ed; background: #fff; border-radius: 14px;
+  padding: 3px 10px; font-size: 12px; cursor: pointer; color: #475569;
+}
+.diagnosis-grid .state-btn.sel { border-color: #3b82f6; color: #3b82f6; background: #eff6ff; }
+.link-btn { border: none; background: none; color: #3b82f6; font-size: 12px; cursor: pointer; padding: 0; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 9px; }
 .chip {

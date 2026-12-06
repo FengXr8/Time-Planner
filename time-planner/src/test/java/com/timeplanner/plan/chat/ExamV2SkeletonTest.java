@@ -236,7 +236,7 @@ class ExamV2SkeletonTest {
         PlanContext ctx = new PlanContext("EXAM", "教资备考", "EXAM",
                 LocalDate.now().plusDays(30), 30, new BigDecimal("14"), 120, "BASIC",
                 List.of("综合素质"), "", 20000, 1L, 2L,
-                "小学", "笔试", "综合素质", "全过", "职业理念:没学过");
+                "小学", "笔试", "综合素质", "全过", "职业理念:没学过", "");
 
         Map<String, Object> m = ctx.toMap();
         assertEquals("小学", m.get("stage"));
@@ -256,7 +256,7 @@ class ExamV2SkeletonTest {
     void planContextPlaceholdersDefaultEmpty() {
         PlanContext ctx = new PlanContext("EXAM", "考研", "EXAM",
                 LocalDate.now().plusDays(30), 30, new BigDecimal("14"), 120, "BASIC",
-                List.of("数学"), "", 20000, 1L, 2L, "", "", "", "", "");
+                List.of("数学"), "", 20000, 1L, 2L, "", "", "", "", "", "");
         Map<String, Object> m = ctx.toMap();
         assertEquals("", m.get("stage"));
         assertEquals("", m.get("moduleDiagnosis"));

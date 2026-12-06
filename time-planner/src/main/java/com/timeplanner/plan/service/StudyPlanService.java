@@ -8,6 +8,7 @@ import com.timeplanner.plan.dto.*;
 import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
 import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
 import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
+import com.timeplanner.plan.dto.suggestion.TaskType;
 import com.timeplanner.plan.dispatch.DispatchService;
 import com.timeplanner.plan.dispatch.dto.DispatchPreviewVO;
 import com.timeplanner.plan.dispatch.dto.DispatchResultVO;
@@ -208,7 +209,8 @@ public class StudyPlanService {
         PlanSuggestion suggestion = new PlanSuggestion(plan.getTitle(), req.getPhases().stream()
                 .map(p -> new PhaseSuggestion(p.getName().trim(), p.getGoal(), p.getTasks().stream()
                         .map(t -> new TaskSuggestion(t.getSubject(), t.getTitle().trim(),
-                                t.getCompletionCriteria(), t.getEstMinutes(), t.getPriority()))
+                                t.getCompletionCriteria(), t.getEstMinutes(), t.getPriority(),
+                                TaskType.from(t.getTaskType())))
                         .toList()))
                 .toList());
 

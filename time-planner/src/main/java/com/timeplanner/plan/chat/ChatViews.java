@@ -1,8 +1,10 @@
 package com.timeplanner.plan.chat;
 
 import com.timeplanner.plan.chat.dto.ChatOption;
+import com.timeplanner.plan.chat.enums.GoalType;
 import com.timeplanner.plan.chat.dto.ChatView;
 import com.timeplanner.plan.chat.stage.ChatStage;
+import com.timeplanner.plan.chat.stage.StageTexts;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -59,7 +61,7 @@ public final class ChatViews {
                     ChatView.number("小时/周", ChatSlotCodec.HOURS_MIN, ChatSlotCodec.HOURS_MAX,
                             new BigDecimal("0.5"), QUICK_HOURS),
                     "例如：每周 14 小时 / 每天 2 小时", TEXT_MAX);
-            case ASSESS -> withPlaceholder(ChatView.choiceList(BASE_LEVEL_OPTIONS),
+            case ASSESS -> withPlaceholder(assessView(slots),
                     "也可以用自己的话描述基础情况", TEXT_MAX);
             case DIAGNOSIS -> diagnosisView(slots);
             case MATERIAL -> withPlaceholder(
@@ -69,6 +71,29 @@ public final class ChatViews {
                     "需要改哪一项，也可以直接说", TEXT_MAX);
             case GENERATING -> ChatView.none();
         };
+    }
+
+    /** ASSESS：SKILL 先问练习频率（跳过考试配置分支），再问基础水平；EXAM 不变 */
+    private static ChatView assessView(Map<String, Object> slots) {
+        boolean skill = isSkillScene(slots);
+        if (skill && ChatSlotCodec.practiceFrequency(slots) == null) {
+            ChatView view = ChatView.choiceList(StageTexts.PRACTICE_FREQUENCY_OPTIONS.stream()
+                    .map(opt -> ChatOption.of(opt, opt, "按此节奏切分练习任务"))
+                    .toList());
+            view.setControl("CHOICE_LIST");
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("mode", "PRACTICE_FREQUENCY");
+            payload.put("options", StageTexts.PRACTICE_FREQUENCY_OPTIONS);
+            view.setPayload(payload);
+            return withPlaceholder(view, "也可以直接说，如「每天练 30 分钟」", TEXT_MAX);
+        }
+        return ChatView.choiceList(BASE_LEVEL_OPTIONS);
+    }
+
+    /** 技能场景判定：OTHER 与旧值 SKILL 都映射到生成场景 SKILL */
+    private static boolean isSkillScene(Map<String, Object> slots) {
+        GoalType type = GoalType.parseOrNull(ChatSlotCodec.goalType(slots));
+        return type != null && "SKILL".equals(type.toPlanGoalType());
     }
 
     /** 四卡片 / LLM 候选卡 */
@@ -163,8 +188,8 @@ public final class ChatViews {
      */
     @SuppressWarnings("unchecked")
     private static ChatView diagnosisView(Map<String, Object> slots) {
-        Map<String, Object> payload = ChatSlotCodec.examView(slots);
-        if (payload != null && payload.get("diagnosisModules") instanceof List<?> list && !list.isEmpty()) {
+        Map<String, Object> examView = ChatSlotCodec.examView(slots);
+        if (examView != null && examView.get("diagnosisModules") instanceof List<?> list && !list.isEmpty()) {
             List<ChatOption> options = new ArrayList<>();
             for (Object m : list) {
                 String name = String.valueOf(m);
@@ -172,6 +197,12 @@ public final class ChatViews {
             }
             ChatView view = ChatView.choiceList(options);
             view.setControl("DIAGNOSIS_GRID");
+            // 网格载荷：模块清单 + 三态取值 + 已选（断线重连回显），前端按此渲染，不硬编码状态
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("modules", list);
+            payload.put("states", StageTexts.DIAGNOSIS_STATES);
+            payload.put("selected", ChatSlotCodec.moduleDiagnosis(slots));
+            view.setPayload(payload);
             return withPlaceholder(view, "对每个模块选择掌握程度，或直接描述", TEXT_MAX);
         }
         return ChatView.none();

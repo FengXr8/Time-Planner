@@ -108,13 +108,25 @@ export function progressPercent(stage, slots) {
   return Math.max(6, Math.min(100, Math.round(((done + half) / STEPS.length) * 100)))
 }
 
-/** 右栏槽位面板 6 行（顺序与原型一致） */
+/** 右栏槽位面板 + 方案卡行（顺序：目标 → EXAM 维度 → 科目 → 时间 → 基础） */
 export function slotRows(slots = {}) {
   const s = slots || {}
   const goalTypeText = s.goalTypeLabel || ''
-  return [
+  const examLike = s.goalType === 'EXAM' || s.goalType === 'CERT'
+  const rows = [
     { key: 'title', label: '计划名称', value: s.title || '', empty: '待生成' },
-    { key: 'goalType', label: '目标类型', value: goalTypeText, empty: '待选择' },
+    { key: 'goalType', label: '目标类型', value: goalTypeText, empty: '待选择' }
+  ]
+  if (examLike) {
+    rows.push(
+      { key: 'stage', label: '学段', value: s.stage || '', empty: '待选择' },
+      { key: 'examScope', label: '备考段', value: s.examScope || '', empty: '待选择' },
+      { key: 'passedSubjects', label: '已过科目', value: s.passedSubjects || '无', empty: '待确认' },
+      { key: 'intensity', label: '目标强度', value: s.intensity || '', empty: '待选择' },
+      { key: 'moduleDiagnosis', label: '分模块自评', value: diagnosisSummary(s.moduleDiagnosis), empty: '未做（可跳过）' }
+    )
+  }
+  rows.push(
     {
       key: 'subjects',
       label: '备考科目',
@@ -124,7 +136,20 @@ export function slotRows(slots = {}) {
     { key: 'deadline', label: '考试日期', value: s.deadline ? formatDeadline(s.deadline) : '', empty: '待填写' },
     { key: 'weeklyHours', label: '每周投入', value: Number(s.weeklyHours) > 0 ? `${s.weeklyHours} 小时/周` : '', empty: '待填写' },
     { key: 'baseLevel', label: '基础水平', value: BASE_LEVEL_TEXT[s.baseLevel] || '', empty: s.baseLevelSkipped ? '已跳过' : '待填写' }
-  ]
+  )
+  if (s.practiceFrequency) {
+    rows.push({ key: 'practiceFrequency', label: '练习频率', value: s.practiceFrequency, empty: '' })
+  }
+  return rows
+}
+
+/** 诊断自评摘要：最多展示 3 项，其余折叠为计数 */
+function diagnosisSummary(text) {
+  if (!text) return ''
+  const items = String(text).split(/[,，;；\n]+/).map((x) => x.trim()).filter(Boolean)
+  if (!items.length) return ''
+  if (items.length <= 3) return items.join('；')
+  return `${items.slice(0, 3).join('；')} 等 ${items.length} 项`
 }
 
 /**

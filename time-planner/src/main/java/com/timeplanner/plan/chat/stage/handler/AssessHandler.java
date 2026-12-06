@@ -1,10 +1,12 @@
 package com.timeplanner.plan.chat.stage.handler;
 
 import com.timeplanner.plan.chat.ChatSlotCodec;
+import com.timeplanner.plan.chat.enums.GoalType;
 import com.timeplanner.plan.chat.stage.ChatStage;
 import com.timeplanner.plan.chat.stage.StageHandler;
 import com.timeplanner.plan.chat.stage.StageTexts;
 import com.timeplanner.plan.chat.stage.Turn;
+import com.timeplanner.plan.entity.StudyPlan;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -38,6 +40,20 @@ public class AssessHandler implements StageHandler {
     @Override
     public void handle(Turn turn) {
         String text = turn.text() == null ? "" : turn.text().trim();
+
+        // v2 SKILL：先采集练习频率偏好（跳过考试配置分支），写入后再问基础水平
+        if (isSkillScene(turn.slots())
+                && ChatSlotCodec.practiceFrequency(turn.slots()) == null) {
+            String frequency = matchPracticeFrequency(text);
+            if (frequency == null) {
+                turn.say(StageTexts.PRACTICE_FREQUENCY_ASK);
+                return;
+            }
+            ChatSlotCodec.putPracticeFrequency(turn.slots(), frequency);
+            turn.say(StageTexts.practiceFrequencyOk(frequency));
+            return;
+        }
+
         String level = matchLevel(text);
 
         // R1：跳过分支（用户明确说"跳过/不测/先不填"）
@@ -63,8 +79,38 @@ public class AssessHandler implements StageHandler {
                 || text.contains("先不做") || text.contains("不清楚") || text.contains("不确定");
     }
 
-    public static String matchLevel(String text) {
-        if (text == null || text.isEmpty()) {
+    /** 技能场景：OTHER 与旧值 SKILL 都映射到生成场景 SKILL（GoalType.toPlanGoalType 是唯一转换点） */
+    private static boolean isSkillScene(Map<String, Object> slots) {
+        GoalType type = GoalType.parseOrNull(ChatSlotCodec.goalType(slots));
+        return type != null && StudyPlan.GOAL_TYPE_SKILL.equals(type.toPlanGoalType());
+    }
+
+    /** 练习频率偏好：先匹配配置选项，再匹配常见口语；"跳过/都行"按每日（默认最稳的节奏） */
+    public static String matchPracticeFrequency(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        for (String option : StageTexts.PRACTICE_FREQUENCY_OPTIONS) {
+            if (text.contains(option)) {
+                return option;
+            }
+        }
+        if (text.contains("每天") || text.contains("天天")) {
+            return "每日";
+        }
+        if (text.contains("隔天") || text.contains("两天") || text.contains("每隔一天")) {
+            return "隔日";
+        }
+        if (text.contains("周末")) {
+            return "周末集中";
+        }
+        if (text.contains("跳过") || text.contains("随便") || text.contains("都行") || text.contains("无所谓")) {
+            return "每日";
+        }
+        return null;
+    }
+
+    public static String matchLevel(String text) {        if (text == null || text.isEmpty()) {
             return null;
         }
         for (Map.Entry<String, String> e : KEYWORDS.entrySet()) {

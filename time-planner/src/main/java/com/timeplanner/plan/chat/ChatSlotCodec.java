@@ -50,11 +50,15 @@ public final class ChatSlotCodec {
     public static final String INTENSITY = "intensity";          // 目标强度 + 保底科目勾选
     public static final String MODULE_DIAGNOSIS = "moduleDiagnosis"; // 分模块自评（模块名:状态 列表）
 
+    // ===== 模块 D v2 第三波：SKILL 专属维度槽位（跳过考试配置分支，模板占位符 {practiceFrequency}） =====
+    public static final String PRACTICE_FREQUENCY = "practiceFrequency"; // 练习频率：每日/隔日/周末集中
+
     public static final int STAGE_MAX = 50;
     public static final int EXAM_SCOPE_MAX = 50;
     public static final int PASSED_SUBJECTS_MAX = 200;
     public static final int INTENSITY_MAX = 200;
     public static final int MODULE_DIAGNOSIS_MAX = 500;
+    public static final int PRACTICE_FREQUENCY_MAX = 20;
 
     public static final String BASE_LEVEL_SKIPPED = "baseLevelSkipped";
     public static final String K_GOAL_SUGGEST = "_goalTypeSuggest";
@@ -82,7 +86,8 @@ public final class ChatSlotCodec {
             Map.entry(EXAM_SCOPE, "备考段"),
             Map.entry(PASSED_SUBJECTS, "已过科目"),
             Map.entry(INTENSITY, "目标强度"),
-            Map.entry(MODULE_DIAGNOSIS, "分模块自评"));
+            Map.entry(MODULE_DIAGNOSIS, "分模块自评"),
+            Map.entry(PRACTICE_FREQUENCY, "练习频率"));
 
     public static final BigDecimal HOURS_MIN = new BigDecimal("0.5");
     public static final BigDecimal HOURS_MAX = new BigDecimal("70");
@@ -97,7 +102,7 @@ public final class ChatSlotCodec {
             GOAL_TYPE, GOAL_TYPE_LABEL, TITLE, GOAL_DETAIL, SUBJECTS, DEADLINE,
             WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY,
             BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW,
-            STAGE, EXAM_SCOPE, PASSED_SUBJECTS, INTENSITY, MODULE_DIAGNOSIS);
+            STAGE, EXAM_SCOPE, PASSED_SUBJECTS, INTENSITY, MODULE_DIAGNOSIS, PRACTICE_FREQUENCY);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -194,6 +199,7 @@ public final class ChatSlotCodec {
                 case PASSED_SUBJECTS -> putTrimmed(slots, PASSED_SUBJECTS, v, PASSED_SUBJECTS_MAX);
                 case INTENSITY -> putTrimmed(slots, INTENSITY, v, INTENSITY_MAX);
                 case MODULE_DIAGNOSIS -> putTrimmed(slots, MODULE_DIAGNOSIS, v, MODULE_DIAGNOSIS_MAX);
+                case PRACTICE_FREQUENCY -> putTrimmed(slots, PRACTICE_FREQUENCY, v, PRACTICE_FREQUENCY_MAX);
                 case MATERIAL -> putTrimmed(slots, MATERIAL, v, MATERIAL_MAX);
                 case K_RETURN_SUMMARY -> {
                     if (Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v))) {
@@ -313,6 +319,7 @@ public final class ChatSlotCodec {
         putIfPresent(dims, PASSED_SUBJECTS, str(slots, PASSED_SUBJECTS));
         putIfPresent(dims, INTENSITY, str(slots, INTENSITY));
         putIfPresent(dims, MODULE_DIAGNOSIS, str(slots, MODULE_DIAGNOSIS));
+        putIfPresent(dims, PRACTICE_FREQUENCY, str(slots, PRACTICE_FREQUENCY));
         return dims;
     }
 
@@ -439,6 +446,14 @@ public final class ChatSlotCodec {
 
     public static void putModuleDiagnosis(Map<String, Object> slots, String value) {
         putOrClear(slots, MODULE_DIAGNOSIS, value, MODULE_DIAGNOSIS_MAX);
+    }
+
+    public static String practiceFrequency(Map<String, Object> slots) {
+        return str(slots, PRACTICE_FREQUENCY);
+    }
+
+    public static void putPracticeFrequency(Map<String, Object> slots, String value) {
+        putOrClear(slots, PRACTICE_FREQUENCY, value, PRACTICE_FREQUENCY_MAX);
     }
 
     private static void putOrClear(Map<String, Object> slots, String key, String value, int max) {

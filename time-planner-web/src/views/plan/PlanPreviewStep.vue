@@ -70,6 +70,16 @@
                 </el-select>
               </template>
             </el-table-column>
+            <el-table-column label="任务类型" width="120">
+              <template #default="{ row }">
+                <el-select v-model="row.taskType" size="small" placeholder="未标注" clearable>
+                  <el-option label="输入" value="INPUT" />
+                  <el-option label="做题" value="PRACTICE" />
+                  <el-option label="背诵" value="RECITE" />
+                  <el-option label="输出" value="OUTPUT" />
+                </el-select>
+              </template>
+            </el-table-column>
             <el-table-column width="70">
               <template #default="{ $index }">
                 <el-button link type="danger" size="small"
@@ -162,8 +172,13 @@
         </template>
       </div>
       <template #footer>
-        <el-button @click="previewDialog = false">再想想</el-button>
-        <el-button type="primary" :loading="dispatching" :disabled="previewLoading || !preview" @click="doConfirm">确认下发</el-button>
+        <div class="dialog-footer">
+          <span class="confirm-tip">确认后开始排程，任务内容仍可在待办页调整</span>
+          <div>
+            <el-button @click="previewDialog = false">再想想</el-button>
+            <el-button type="primary" :loading="dispatching" :disabled="previewLoading || !preview" @click="doConfirm">确认下发</el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -206,7 +221,9 @@ const draft = reactive({
     tasks: p.tasks.map(t => ({
       subject: t.subject, title: t.title,
       completionCriteria: t.completionCriteria || '',
-      estMinutes: t.estMinutes, priority: t.priority
+      estMinutes: t.estMinutes, priority: t.priority,
+      // v2：任务类型随树保存，编辑时不能丢（后端 task_type 列，null=未标注）
+      taskType: t.taskType || null
     }))
   }))
 })
@@ -238,14 +255,18 @@ const fmtMin = m => {
 
 const addTask = phase => {
   phase.tasks.push({
-    subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2
+    subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2,
+    taskType: null
   })
 }
 
 const addPhase = () => {
   draft.phases.push({
     name: `第 ${draft.phases.length + 1} 阶段`, goal: '',
-    tasks: [{ subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2 }]
+    tasks: [{
+      subject: props.plan.subjects?.[0] || '', title: '', completionCriteria: '', estMinutes: 60, priority: 2,
+      taskType: null
+    }]
   })
   activeNames.value.push(draft.phases.length - 1)
 }
@@ -402,6 +423,8 @@ onMounted(() => {
 .phase-sum { color: #606266; font-size: 13px; margin-right: 12px; }
 .phase-actions { margin-top: 8px; }
 .footer { display: flex; justify-content: space-between; margin-top: 16px; }
+.dialog-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.dialog-footer .confirm-tip { font-size: 12px; color: #64748b; }
 .start-from { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: #606266; }
 .preview-summary { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: #606266; margin-bottom: 10px; }
 .preview-summary .warn { color: #e6a23c; }

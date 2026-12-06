@@ -25,7 +25,7 @@ class RulePlanGeneratorTest {
         return new PlanContext(scene, "目标", scene, LocalDate.now().plusDays(daysLeft), daysLeft,
                 BigDecimal.valueOf(weeklyHours), (int) Math.round(weeklyHours * 60 / 7),
                 "BASIC", subjects, "", budget, 1L, 100L,
-                "", "", "", "", "");
+                "", "", "", "", "", "");
     }
 
     @Test
