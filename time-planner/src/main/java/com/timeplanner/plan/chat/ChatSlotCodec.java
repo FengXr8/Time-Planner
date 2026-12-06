@@ -302,6 +302,56 @@ public final class ChatSlotCodec {
         return str(slots, MODULE_DIAGNOSIS);
     }
 
+    /**
+     * 落库用维度键值（仅非空项）：写 study_plan.exam_dimensions。
+     * 键与 PlanContext 的 5 个字段一一对应，新增维度在此追加。
+     */
+    public static Map<String, String> examDimensions(Map<String, Object> slots) {
+        Map<String, String> dims = new LinkedHashMap<>();
+        putIfPresent(dims, STAGE, str(slots, STAGE));
+        putIfPresent(dims, EXAM_SCOPE, str(slots, EXAM_SCOPE));
+        putIfPresent(dims, PASSED_SUBJECTS, str(slots, PASSED_SUBJECTS));
+        putIfPresent(dims, INTENSITY, str(slots, INTENSITY));
+        putIfPresent(dims, MODULE_DIAGNOSIS, str(slots, MODULE_DIAGNOSIS));
+        return dims;
+    }
+
+    private static void putIfPresent(Map<String, String> dims, String key, String value) {
+        if (value != null && !value.isBlank()) {
+            dims.put(key, value.trim());
+        }
+    }
+
+    /**
+     * 已过科目不生成任务：从科目列表剔除"已过科目"文本中命中的项（包含关系，兼容
+     * "科目一 综合素质" 与 "综合素质" 两种写法）。全部命中时保留原列表，避免空科目计划。
+     */
+    public static List<String> subjectsExcludingPassed(List<String> subjects, String passedText) {
+        if (subjects == null || subjects.isEmpty() || passedText == null || passedText.isBlank()) {
+            return subjects == null ? List.of() : subjects;
+        }
+        List<String> passed = new ArrayList<>();
+        for (String token : passedText.split("[,，、;；/|\\n]+")) {
+            String s = token.trim();
+            if (!s.isEmpty()) {
+                passed.add(s);
+            }
+        }
+        if (passed.isEmpty()) {
+            return subjects;
+        }
+        List<String> kept = subjects.stream()
+                .filter(subject -> passed.stream().noneMatch(p -> hits(p, subject)))
+                .toList();
+        return kept.isEmpty() ? subjects : kept;
+    }
+
+    private static boolean hits(String passed, String subject) {
+        String p = passed.replaceAll("\\s+", "");
+        String s = subject.replaceAll("\\s+", "");
+        return p.contains(s) || s.contains(p);
+    }
+
     public static ChatPendingConfirm pending(Map<String, Object> slots) {
         return toPending(slots.get(K_PENDING));
     }

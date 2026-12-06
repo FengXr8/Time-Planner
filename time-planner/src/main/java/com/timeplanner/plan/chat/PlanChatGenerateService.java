@@ -197,8 +197,13 @@ public class PlanChatGenerateService {
         plan.setDeadline(ChatSlotCodec.deadline(slots));
         plan.setWeeklyHours(ChatSlotCodec.weeklyHours(slots));
         plan.setBaseLevel(resolveBaseLevel(slots));
-        plan.setSubjects(ChatSlotCodec.subjects(slots));
+        // 已过科目不生成任务：落库科目即“待考科目”（剔除已过项，全部已过时保留原值避免空计划）
+        plan.setSubjects(ChatSlotCodec.subjectsExcludingPassed(
+                ChatSlotCodec.subjects(slots), ChatSlotCodec.passedSubjects(slots)));
         plan.setReferenceMaterial(ChatSlotCodec.material(slots));
+        // 模块 D v2：EXAM 专属维度持久化（配置驱动；无维度时保持 null，等价表单通道）
+        Map<String, String> dims = ChatSlotCodec.examDimensions(slots);
+        plan.setExamDimensions(dims.isEmpty() ? null : dims);
         plan.setStatus(StudyPlan.STATUS_GENERATING);
         plan.setCurrentVersion(1);
         plan.setChatSessionId(session.getId());

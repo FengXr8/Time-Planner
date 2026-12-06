@@ -104,6 +104,14 @@ public final class ChatViews {
         }
         Map<String, Object> copy = new LinkedHashMap<>(payload);
 
+        // v2：配置声明了待问维度 → 该维度优先（选项在 payload.pendingDimension.options，前端据此渲染）
+        if (copy.get("pendingDimension") instanceof Map<?, ?>) {
+            copy.put("mode", "DIMENSION");
+            view.setControl("EXAM_PROFILE_INPUT");
+            view.setPayload(copy);
+            return withPlaceholder(view, "在下方选择该项，或直接输入", TEXT_MAX);
+        }
+
         List<Map<String, Object>> fields = copy.get("fields") instanceof List<?> list
                 ? (List<Map<String, Object>>) list : List.of();
         boolean fieldsIncomplete = fields.stream().anyMatch(item -> {

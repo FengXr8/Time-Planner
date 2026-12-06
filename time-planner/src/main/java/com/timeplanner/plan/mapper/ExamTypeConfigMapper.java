@@ -14,7 +14,7 @@ public interface ExamTypeConfigMapper {
     @Select("""
             SELECT target_type, exam_code, display_name, required_fields,
                    optional_fields, subject_suggestion, prompt_template_code,
-                   dimensions, diagnosis_modules
+                   dimensions, diagnosis_modules, syllabus, dialogue_budget
               FROM exam_type_config
              WHERE is_active = 1
              ORDER BY target_type, sort_order

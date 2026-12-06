@@ -28,7 +28,7 @@ public record PlanContext(
         int budgetMinutes,
         Long userId,                // 仅日志关联，不进提示词
         Long planId,                // 仅日志关联，不进提示词
-        // 模块 D v2：EXAM 专属采集维度（本波 study_plan 未持久化，from() 传空串；第二波接入槽位→持久化）
+        // 模块 D v2：EXAM 专属采集维度（由 study_plan.exam_dimensions 注入，见 from()）
         String stage,
         String examScope,
         String passedSubjects,
@@ -47,12 +47,20 @@ public record PlanContext(
         int daily = (int) Math.round(p.getWeeklyHours().doubleValue() * 60 / 7);
         String scene = StudyPlan.GOAL_TYPE_SKILL.equals(p.getGoalType())
                 ? StudyPlan.GOAL_TYPE_SKILL : StudyPlan.GOAL_TYPE_EXAM;
+        Map<String, String> dims = p.getExamDimensions() == null ? Map.of() : p.getExamDimensions();
         return new PlanContext(scene, p.getTitle(), p.getGoalType(), p.getDeadline(), daysLeft,
                 p.getWeeklyHours(), daily, p.getBaseLevel(),
                 p.getSubjects() == null ? List.of() : p.getSubjects(),
                 p.getReferenceMaterial() == null ? "" : p.getReferenceMaterial(),
                 budget, p.getUserId(), p.getId(),
-                "", "", "", "", "");  // v2 维度：本波 study_plan 未持久化，传空占位
+                dim(dims, "stage"), dim(dims, "examScope"), dim(dims, "passedSubjects"),
+                dim(dims, "intensity"), dim(dims, "moduleDiagnosis"));
+    }
+
+    /** 维度取值：缺失一律空串（模板占位符渲染不会出现 null） */
+    private static String dim(Map<String, String> dims, String key) {
+        String v = dims.get(key);
+        return v == null ? "" : v;
     }
 
     /** 占位符渲染表（键与 prompt_template 的 {占位符} 一一对应） */

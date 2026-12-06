@@ -130,6 +130,9 @@ public final class StageTexts {
 
     public static final String MATERIAL_SKIP = "好，跳过教材目录。";
 
+    public static final String MATERIAL_DEFAULT_USED =
+            "已按该考试的官方大纲模块预置节级目录，会用它来细化任务顺序。";
+
     public static final String MATERIAL_ASK =
             "可以粘贴教材目录或考纲要点，也可以点「跳过这一步」。";
 
@@ -217,6 +220,11 @@ public final class StageTexts {
     public static final String EXAM_SCOPE_ASK = "请选择本次的备考段。";
     public static final String PASSED_SUBJECTS_ASK = "请勾选已经通过的科目（未通过的不要勾，可留空表示全科）。";
     public static final String INTENSITY_ASK = "请选择目标强度，并勾选想保底通过的科目。";
+    public static final String EXAM_SCOPE_UNSUPPORTED =
+            "面试与全流程备考的计划形态不同（试讲练习 / 结构化题库），当前版本先支持笔试。\n"
+            + "请选择「笔试」继续；面试段备考规划已列入后续版本。";
+    public static final String MATERIAL_DEFAULT_HINT =
+            "我已按该考试的官方大纲模块预置了节级目录，直接点「跳过这一步」即可使用；也可以粘贴自己的目录替换它。";
     public static final String DIAGNOSIS_ASK = "请对下面每个模块选择掌握程度，薄弱模块会在计划里前置并多排任务。";
     public static final String DIAGNOSIS_SKIP = "这次先不做模块自评，系统会按通用难度安排。";
     public static final String DIAGNOSIS_DONE = "模块自评已记下，薄弱模块会在计划里前置。有教材目录或考纲要点吗？可以粘贴，也可以跳过。";

@@ -10,7 +10,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -99,29 +101,31 @@ public class PlanRuleValidator {
             phases = rebuilt;
         }
 
-        // 1.5 任务总数上限 60：按阶段顺序保留前 60 条，尾部整体裁剪
+        // 1.5 任务总数上限 60：按各阶段占比均摊保留
+        //     （原“顺序截断”在长周期 RULE 兜底计划上会把 4 阶段全部压进第 1 阶段，
+        //      导致阶段数塌缩为 1、单阶段远超 20 条；此处按比例保留以维持阶段结构）
         int totalTasks = phases.stream().mapToInt(p -> p.tasks().size()).sum();
         if (totalTasks > MAX_TASKS) {
-            int remain = MAX_TASKS;
+            int assigned = 0;
             int removed = 0;
             List<PhaseSuggestion> capped = new ArrayList<>();
-            for (PhaseSuggestion p : phases) {
-                if (remain <= 0) {
-                    removed += p.tasks().size();
-                    continue;
-                }
-                if (p.tasks().size() <= remain) {
-                    capped.add(p);
-                    remain -= p.tasks().size();
-                } else {
-                    removed += p.tasks().size() - remain;
+            for (int i = 0; i < phases.size(); i++) {
+                PhaseSuggestion p = phases.get(i);
+                int n = p.tasks().size();
+                int quota = i == phases.size() - 1
+                        ? MAX_TASKS - assigned
+                        : (int) Math.round((double) n * MAX_TASKS / totalTasks);
+                quota = Math.max(0, Math.min(n, Math.min(quota, MAX_TASKS - assigned)));
+                if (quota > 0) {
                     capped.add(new PhaseSuggestion(p.name(), p.goal(),
-                            new ArrayList<>(p.tasks().subList(0, remain))));
-                    remain = 0;
+                            new ArrayList<>(p.tasks().subList(0, quota))));
                 }
+                assigned += quota;
+                removed += n - quota;
             }
             phases = capped;
-            corrections.add("任务总数 " + totalTasks + " 超过上限 " + MAX_TASKS + "，裁剪尾部 " + removed + " 条");
+            corrections.add("任务总数 " + totalTasks + " 超过上限 " + MAX_TASKS
+                    + "，按阶段占比裁剪 " + removed + " 条");
         }
 
         // 2/3. 单任务时长 clamp（按场景取值区间）、priority 修正
@@ -196,10 +200,170 @@ public class PlanRuleValidator {
             }
         }
 
+        // 7. §6.2 v2 EXAM 增项（科目/模块覆盖、任务类型分布、目标强度映射）
+        validateExamAdditions(ctx, phases, corrections, warnings);
+
         PlanSuggestion result = new PlanSuggestion(input.planName(), phases);
         corrections.forEach(c -> log.info("[PlanRuleValidator] 修正：{}", c));
         warnings.forEach(w -> log.warn("[PlanRuleValidator] 警告：{}", w));
         return new ValidationResult(result, corrections, warnings);
+    }
+
+    /* ------------------------------ §6.2 v2 EXAM 增项 ------------------------------ */
+
+    private static final List<String> TASK_TYPES = List.of("输入", "做题", "背诵", "输出");
+
+    /**
+     * L2 增项（设计文档 §6.2）。全部为"可解析才校验"：槽位为空、任务未标注类型、
+     * 科目/模块无法匹配时一律跳过 —— 保证表单通道、存量计划与 RULE 兜底计划不被误报。
+     */
+    private void validateExamAdditions(PlanContext ctx, List<PhaseSuggestion> phases,
+                                       List<String> corrections, List<String> warnings) {
+        if (!"EXAM".equalsIgnoreCase(ctx.scene())) {
+            return;
+        }
+
+        // 1. 科目覆盖率：目标科目（已过科目在落库时已剔除）每个都必须有任务，漏一科即提示
+        List<String> declared = ctx.subjects();
+        if (!declared.isEmpty()) {
+            Set<String> covered = coveredSubjects(phases);
+            List<String> missing = declared.stream().filter(d -> !covers(covered, d)).toList();
+            if (!missing.isEmpty()) {
+                warnings.add("科目覆盖不全：以下科目没有任何任务——" + String.join("、", missing));
+            }
+        }
+
+        // 2. 模块覆盖：分模块自评里出现的模块，至少要有一条任务标题命中
+        List<String> modules = diagnosisModules(ctx.moduleDiagnosis());
+        if (!modules.isEmpty()) {
+            List<String> uncovered = modules.stream()
+                    .filter(m -> phases.stream().flatMap(p -> p.tasks().stream())
+                            .noneMatch(t -> normalizeSubject(t.title()).contains(normalizeSubject(m))))
+                    .toList();
+            if (!uncovered.isEmpty()) {
+                warnings.add("模块覆盖不全：以下诊断模块没有对应任务——" + String.join("、", uncovered));
+            }
+        }
+
+        // 3. 任务类型分布：已标注类型的任务不允许清一色"输入"
+        Map<String, Integer> byType = new LinkedHashMap<>();
+        int marked = 0;
+        for (PhaseSuggestion p : phases) {
+            for (TaskSuggestion t : p.tasks()) {
+                String type = taskType(t.title());
+                if (type != null) {
+                    marked++;
+                    byType.merge(type, 1, Integer::sum);
+                }
+            }
+        }
+        if (marked >= 3 && byType.getOrDefault("做题", 0) == 0
+                && byType.getOrDefault("背诵", 0) == 0 && byType.getOrDefault("输出", 0) == 0) {
+            warnings.add("任务类型单一：已标注的 " + marked
+                    + " 条任务全部为「输入」类，缺少做题/背诵/输出，建议在预览页补充");
+        }
+
+        // 4. 目标强度映射：保底勾选科目的任务应为 priority=1，未勾科目不应抢核心位
+        List<String> guaranteed = guaranteedSubjects(ctx.intensity());
+        if (!guaranteed.isEmpty()) {
+            List<String> notCore = new ArrayList<>();
+            List<String> nonGuaranteedCore = new ArrayList<>();
+            for (PhaseSuggestion p : phases) {
+                for (TaskSuggestion t : p.tasks()) {
+                    boolean hit = guaranteed.stream().anyMatch(g -> covers(Set.of(normalizeSubject(t.subject())), g));
+                    int pri = t.priority() == null ? 2 : t.priority();
+                    if (hit && pri != 1) {
+                        notCore.add(t.title());
+                    } else if (!hit && pri == 1) {
+                        nonGuaranteedCore.add(t.title());
+                    }
+                }
+            }
+            if (!notCore.isEmpty()) {
+                warnings.add("目标强度未落地：保底科目有 " + notCore.size()
+                        + " 条任务优先级不是 1（核心），保底策略可能失效");
+            }
+            if (!nonGuaranteedCore.isEmpty()) {
+                warnings.add("目标强度未落地：未勾选科目有 " + nonGuaranteedCore.size()
+                        + " 条任务被标为核心（priority=1），高于保底科目");
+            }
+        }
+
+        // 5. 单阶段任务上限 20（§6.1 生成约束）：超出提示拆分，不硬改以免破坏阶段语义
+        for (PhaseSuggestion p : phases) {
+            if (p.tasks().size() > 20) {
+                warnings.add("阶段「" + p.name() + "」有 " + p.tasks().size()
+                        + " 条任务，超过单阶段上限 20，建议拆分到相邻阶段");
+            }
+        }
+    }
+
+    private static Set<String> coveredSubjects(List<PhaseSuggestion> phases) {
+        Set<String> covered = new HashSet<>();
+        phases.forEach(p -> p.tasks().forEach(t -> {
+            String s = normalizeSubject(t.subject());
+            if (!s.isEmpty()) {
+                covered.add(s);
+            }
+        }));
+        return covered;
+    }
+
+    /** 诊断自评文本 → 模块名列表：兼容「模块名:较熟」「模块名：较熟」「模块名」三种写法 */
+    private static List<String> diagnosisModules(String text) {
+        List<String> modules = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            return modules;
+        }
+        for (String token : text.split("[,，;；\\n]+")) {
+            String s = token.trim();
+            if (s.isEmpty()) {
+                continue;
+            }
+            int idx = s.indexOf(':');
+            if (idx < 0) {
+                idx = s.indexOf('：');
+            }
+            String name = idx > 0 ? s.substring(0, idx).trim() : s;
+            if (!name.isEmpty() && !modules.contains(name)) {
+                modules.add(name);
+            }
+        }
+        return modules;
+    }
+
+    /** 目标强度 → 保底勾选科目：约定格式「保底:科目一、科目二」；"全过/分科求稳" 无具体科目时跳过 */
+    private static List<String> guaranteedSubjects(String intensity) {
+        if (intensity == null || intensity.isBlank() || !intensity.contains("保底")) {
+            return List.of();
+        }
+        int idx = intensity.indexOf(':');
+        if (idx < 0) {
+            idx = intensity.indexOf('：');
+        }
+        if (idx < 0) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String token : intensity.substring(idx + 1).split("[、,，;；/]+")) {
+            String s = token.trim();
+            if (!s.isEmpty()) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    /** 任务标题前缀约定：【输入】/【做题】/【背诵】/【输出】（兼容 [] 与冒号写法），未标注返回 null */
+    private static String taskType(String title) {
+        String t = title == null ? "" : title.trim();
+        for (String type : TASK_TYPES) {
+            if (t.startsWith("【" + type + "】") || t.startsWith("[" + type + "]")
+                    || t.startsWith(type + "：") || t.startsWith(type + ":")) {
+                return type;
+            }
+        }
+        return null;
     }
 
     private static int minMinutes(String scene) {

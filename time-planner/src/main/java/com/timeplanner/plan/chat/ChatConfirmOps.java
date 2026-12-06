@@ -3,6 +3,7 @@ package com.timeplanner.plan.chat;
 import com.timeplanner.plan.chat.dto.ChatPendingConfirm;
 import com.timeplanner.plan.chat.dto.ExamProfile;
 import com.timeplanner.plan.chat.enums.GoalType;
+import com.timeplanner.plan.chat.service.ExamDimensionFlow;
 import com.timeplanner.plan.chat.service.ExamProfileService;
 import com.timeplanner.plan.chat.service.ExamTypeService;
 import com.timeplanner.plan.chat.stage.ChatStage;
@@ -23,10 +24,13 @@ public class ChatConfirmOps {
 
     private final ExamTypeService examTypes;
     private final ExamProfileService profiles;
+    private final ExamDimensionFlow dimensionFlow;
 
-    public ChatConfirmOps(ExamTypeService examTypes, ExamProfileService profiles) {
+    public ChatConfirmOps(ExamTypeService examTypes, ExamProfileService profiles,
+                          ExamDimensionFlow dimensionFlow) {
         this.examTypes = examTypes;
         this.profiles = profiles;
+        this.dimensionFlow = dimensionFlow;
     }
 
     public void apply(Turn turn, String opKind, Map<String, Object> payload) {
@@ -167,8 +171,13 @@ public class ChatConfirmOps {
     }
 
     private void setMaterial(Turn turn, Map<String, Object> body, boolean skip) {
+        String defaultSyllabus = "";
         if (skip) {
-            ChatSlotCodec.putMaterial(turn.slots(), "");
+            // v2：跳过时用配置声明的节级大纲作默认材料（无配置则保持空，等价原流程）
+            defaultSyllabus = examTypes.defaultSyllabusText(configOf(turn,
+                    profiles.read(turn.examProfileJson(), ChatSlotCodec.goalType(turn.slots()))),
+                    ChatSlotCodec.subjects(turn.slots()));
+            ChatSlotCodec.putMaterial(turn.slots(), defaultSyllabus);
         } else {
             String text = str(body, "referenceMaterial");
             if (text == null || text.isBlank()) {
@@ -181,9 +190,13 @@ public class ChatConfirmOps {
         }
         turn.stage(ChatStage.SUMMARY_CONFIRM);
         List<String> missing = ChatSlotCodec.validateRequiredSlots(turn.slots(), turn.examProfileJson());
-        String head = skip ? StageTexts.MATERIAL_SKIP
-                : StageTexts.materialOk(ChatSlotCodec.material(turn.slots()) == null
-                ? 0 : ChatSlotCodec.material(turn.slots()).length());
+        String head;
+        if (skip) {
+            head = defaultSyllabus.isEmpty() ? StageTexts.MATERIAL_SKIP : StageTexts.MATERIAL_DEFAULT_USED;
+        } else {
+            head = StageTexts.materialOk(ChatSlotCodec.material(turn.slots()) == null
+                    ? 0 : ChatSlotCodec.material(turn.slots()).length());
+        }
         turn.say(head + "\n" + StageTexts.summaryPrompt(ChatSlotCodec.missingText(missing)));
     }
 
@@ -260,15 +273,63 @@ public class ChatConfirmOps {
 
     /* ------------------------------ v2 EXAM 专属维度 / 诊断 ------------------------------ */
 
-    /** 写入 EXAM 专属维度槽位（选项值由前端按 exam_type_config.dimensions 渲染后回传） */
+    /** 写入 EXAM 专属维度（选项值由前端按 exam_type_config.dimensions 渲染后回传） */
     private void setExamDimensions(Turn turn, Map<String, Object> body) {
         requireStage(turn, ChatStage.EXAM_PROFILE);
-        ChatSlotCodec.putStage(turn.slots(), str(body, "stage"));
-        ChatSlotCodec.putExamScope(turn.slots(), str(body, "examScope"));
-        ChatSlotCodec.putPassedSubjects(turn.slots(), str(body, "passedSubjects"));
-        ChatSlotCodec.putIntensity(turn.slots(), str(body, "intensity"));
+        ExamProfile profile = profiles.read(turn.examProfileJson(), ChatSlotCodec.goalType(turn.slots()));
+        ExamTypeService.ExamTypeConfig config = configOf(turn, profile);
+        if (config == null) {
+            throw new ChatApiException(400, "考试类型未配置，请重新选择目标类型");
+        }
+
+        boolean wrote = false;
+        for (String key : List.of(ChatSlotCodec.STAGE, ChatSlotCodec.EXAM_SCOPE,
+                ChatSlotCodec.PASSED_SUBJECTS, ChatSlotCodec.INTENSITY)) {
+            String value = str(body, key);
+            if (value != null) {
+                wrote |= dimensionFlow.write(key, value, turn.slots(), profile.getFields());
+            }
+        }
+        if (!wrote) {
+            throw new ChatApiException(400, "请先在下方选择该项");
+        }
+
+        // 备考段仅支持笔试：面试/全流程礼貌拒绝，清掉该值并重问，不推进
+        if (!ExamDimensionFlow.scopeSupported(ChatSlotCodec.examScope(turn.slots()))) {
+            ChatSlotCodec.putExamScope(turn.slots(), "");
+            turn.setExamProfileJson(profiles.write(profile));
+            turn.stage(ChatStage.EXAM_PROFILE);
+            refreshView(turn, config, profile, dimensionFlow.next(config, turn.slots(), profile.getFields()));
+            turn.say(StageTexts.EXAM_SCOPE_UNSUPPORTED);
+            return;
+        }
+
+        turn.setExamProfileJson(profiles.write(profile));
         turn.stage(ChatStage.EXAM_PROFILE);
-        turn.say(StageTexts.EXAM_DIMENSIONS_SAVED);
+        ExamDimensionFlow.Pending next = dimensionFlow.next(config, turn.slots(), profile.getFields());
+        if (next != null) {
+            refreshView(turn, config, profile, next);
+            turn.say(dimensionFlow.askText(next));
+            return;
+        }
+        // 维度齐：进入科目输入/确认（与 ExamProfileHandler 的收尾保持一致）
+        refreshView(turn, config, profile, null);
+        if (!profile.hasSubjects()) {
+            turn.say(StageTexts.EXAM_PROFILE_SUBJECTS_ASK);
+        } else {
+            turn.say(StageTexts.examProfileConfirm(String.join(" / ", subjectNames(profile))));
+        }
+    }
+
+    /** 维度问答后刷新 _examView（含待问维度），保证快照恢复时前端仍能渲染当前问句 */
+    private void refreshView(Turn turn, ExamTypeService.ExamTypeConfig config, ExamProfile profile,
+                             ExamDimensionFlow.Pending pending) {
+        Map<String, Object> payload = ExamTypeService.viewPayload(
+                config, profile.getFields(), examTypes.subjectSuggestion(config, profile.getFields()));
+        if (pending != null) {
+            payload.put("pendingDimension", dimensionFlow.viewPending(pending));
+        }
+        ChatSlotCodec.putExamView(turn.slots(), payload);
     }
 
     /** 写入分模块自评并推进到 MATERIAL */

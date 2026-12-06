@@ -155,7 +155,8 @@ class ExamV2SkeletonTest {
     private ExamTypeService.ExamTypeConfig config(List<String> diagnosisModules) {
         return new ExamTypeService.ExamTypeConfig(
                 "CERT", "CERT_TEACHER", "教资", List.of(), List.of(), List.of(),
-                "EXAM_PLAN", List.of(), diagnosisModules == null ? List.of() : diagnosisModules);
+                "EXAM_PLAN", List.of(), diagnosisModules == null ? List.of() : diagnosisModules,
+                null, 0);
     }
 
     @Test

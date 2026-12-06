@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 学习计划主表（对应表 study_plan）
@@ -78,6 +79,14 @@ public class StudyPlan {
 
     /** 参考资料/大纲要点 */
     private String referenceMaterial;
+
+    /**
+     * EXAM 专属采集维度键值（模块 D v2，配置声明驱动；表单通道为 null）。
+     * 键：stage/examScope/passedSubjects/intensity/moduleDiagnosis —— 用单 JSON 列承载，
+     * 新增考试维度时无需改表（维度集由 exam_type_config.dimensions 声明）。
+     */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Map<String, String> examDimensions;
 
     /** 状态机 */
     private String status;

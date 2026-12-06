@@ -1,0 +1,121 @@
+package com.timeplanner.plan.service;
+
+import com.timeplanner.plan.dto.PlanContext;
+import com.timeplanner.plan.dto.suggestion.PhaseSuggestion;
+import com.timeplanner.plan.dto.suggestion.PlanSuggestion;
+import com.timeplanner.plan.dto.suggestion.TaskSuggestion;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 模块 D v2 第二波：L2 校验增项（设计文档 §6.2）。
+ * 约定：任务类型以标题前缀【输入】/【做题】/【背诵】/【输出】标注；目标强度保底科目格式「保底:科目A、科目B」。
+ * 全部增项只在维度槽位可解析时生效，槽位为空时跳过（不影响表单通道与 RULE 兜底计划）。
+ */
+class PlanRuleValidatorV2Test {
+
+    private final PlanRuleValidator validator = new PlanRuleValidator();
+
+    @Test
+    @DisplayName("科目覆盖率：待考科目缺一即提示（已过科目在落库时已剔除，不参与）")
+    void missingSubjectIsWarned() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(task("综合素质", "【输入】职业理念：教育观精讲", 60, 2))),
+                phase("强化", List.of(task("综合素质", "【做题】基本能力：写作训练", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "【背诵】职业道德：规范背诵", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质", "教育知识与能力"), "", ""));
+
+        assertThat(vr.warnings()).anyMatch(w -> w.contains("科目覆盖不全") && w.contains("教育知识与能力"));
+    }
+
+    @Test
+    @DisplayName("模块覆盖：诊断自评里的模块没有对应任务即提示")
+    void uncoveredModuleIsWarned() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(task("综合素质", "【输入】职业理念：教育观精讲", 60, 2))),
+                phase("强化", List.of(task("综合素质", "【做题】职业理念：真题训练", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "【背诵】职业理念：考点背诵", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质"), "",
+                "职业理念:较熟,教育法律法规:没学过"));
+
+        assertThat(vr.warnings()).anyMatch(w -> w.contains("模块覆盖不全") && w.contains("教育法律法规"));
+    }
+
+    @Test
+    @DisplayName("任务类型分布：已标注任务清一色「输入」时提示补充做题/背诵/输出")
+    void allInputTasksIsWarned() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(
+                        task("综合素质", "【输入】职业理念：教育观精讲", 60, 2),
+                        task("综合素质", "【输入】文化素养：常识串讲", 60, 2))),
+                phase("强化", List.of(task("综合素质", "【输入】基本能力：写作讲解", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "【输入】职业道德：规范讲解", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质"), "", ""));
+
+        assertThat(vr.warnings()).anyMatch(w -> w.contains("任务类型单一"));
+    }
+
+    @Test
+    @DisplayName("目标强度映射：保底科目任务优先级不是 1 时提示保底策略失效")
+    void guaranteedSubjectPriorityIsWarned() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(task("综合素质", "【输入】职业理念：教育观精讲", 60, 2),
+                        task("教育知识与能力", "【做题】教育学基础：真题", 60, 2))),
+                phase("强化", List.of(task("综合素质", "【做题】基本能力：写作训练", 60, 2),
+                        task("教育知识与能力", "【背诵】德育：原则背诵", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "【背诵】职业道德：规范背诵", 60, 2),
+                        task("教育知识与能力", "【输出】教学：设计题输出", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质", "教育知识与能力"),
+                "保底:综合素质", ""));
+
+        assertThat(vr.warnings()).anyMatch(w -> w.contains("目标强度未落地") && w.contains("保底科目"));
+    }
+
+    @Test
+    @DisplayName("增项合规：科目/模块全覆盖、类型多样、保底科目为核心 → 无增项警告")
+    void compliantExamPlanHasNoV2Warning() {
+        PlanSuggestion s = suggestion(
+                phase("基础", List.of(task("综合素质", "【输入】职业理念：教育观精讲", 60, 1),
+                        task("教育知识与能力", "【输入】教育学基础：框架梳理", 60, 2))),
+                phase("强化", List.of(task("综合素质", "【做题】职业理念：真题训练", 60, 1),
+                        task("教育知识与能力", "【做题】德育：案例分析", 60, 2))),
+                phase("冲刺", List.of(task("综合素质", "【背诵】职业道德：规范背诵", 60, 1),
+                        task("教育知识与能力", "【输出】教学：设计题输出", 60, 2))));
+
+        var vr = validator.validate(s, ctx(List.of("综合素质", "教育知识与能力"),
+                "保底:综合素质", "职业理念:较熟,教育学基础:没学过"));
+
+        assertThat(vr.warnings()).noneMatch(w -> w.contains("科目覆盖不全")
+                || w.contains("模块覆盖不全") || w.contains("任务类型单一") || w.contains("目标强度未落地"));
+    }
+
+    /* ------------------------------ 构造辅助 ------------------------------ */
+
+    private static PlanContext ctx(List<String> subjects, String intensity, String moduleDiagnosis) {
+        return new PlanContext("EXAM", "教资笔试", "EXAM", LocalDate.now().plusDays(90), 90,
+                new BigDecimal("14"), 120, "BASIC", subjects, "", 10000, 1L, 1L,
+                "高中", "笔试", "", intensity, moduleDiagnosis);
+    }
+
+    private static PlanSuggestion suggestion(PhaseSuggestion... phases) {
+        return new PlanSuggestion("教资笔试计划", List.of(phases));
+    }
+
+    private static PhaseSuggestion phase(String name, List<TaskSuggestion> tasks) {
+        return new PhaseSuggestion(name, "阶段目标", tasks);
+    }
+
+    private static TaskSuggestion task(String subject, String title, int minutes, int priority) {
+        return new TaskSuggestion(subject, title, "完成并自检", minutes, priority);
+    }
+}

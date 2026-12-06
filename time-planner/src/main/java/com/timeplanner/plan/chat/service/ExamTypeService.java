@@ -1,6 +1,7 @@
 package com.timeplanner.plan.chat.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.timeplanner.plan.mapper.ExamTypeConfigMapper;
 import org.springframework.stereotype.Service;
@@ -30,7 +31,9 @@ public class ExamTypeService {
                                  List<String> subjectSuggestion,
                                  String promptTemplateCode,
                                  List<Dimension> dimensions,
-                                 List<String> diagnosisModules) {
+                                 List<String> diagnosisModules,
+                                 String syllabus,
+                                 int dialogueBudget) {
     }
 
     /** 教资学段 → 科目（R1 硬编码，R3 拆 cert_subject_map） */
@@ -208,7 +211,67 @@ public class ExamTypeService {
                 jsonList(row.get("subject_suggestion")),
                 str(row.get("prompt_template_code")),
                 parseDimensions(row.get("dimensions")),
-                jsonList(row.get("diagnosis_modules")));
+                jsonList(row.get("diagnosis_modules")),
+                str(row.get("syllabus")),
+                toInt(row.get("dialogue_budget")));
+    }
+
+    /**
+     * 配置声明的节级大纲 → MATERIAL 默认材料文本（用户跳过粘贴时使用）。
+     * 只渲染与待考科目匹配的科目；placeholder=true 的科目输出 hint（仅框架，提示走 MATERIAL）。
+     * 无配置或解析失败返回空串（调用方保持原流程）。
+     */
+    public String defaultSyllabusText(ExamTypeConfig config, List<String> subjects) {
+        if (config == null || config.syllabus() == null || config.syllabus().isBlank()) {
+            return "";
+        }
+        try {
+            JsonNode root = json.readTree(config.syllabus());
+            StringBuilder sb = new StringBuilder();
+            var it = root.fields();
+            while (it.hasNext()) {
+                var entry = it.next();
+                String subjectName = entry.getKey();
+                if (subjects != null && !subjects.isEmpty()
+                        && subjects.stream().noneMatch(s -> sameSubject(s, subjectName))) {
+                    continue;
+                }
+                JsonNode node = entry.getValue();
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(subjectName);
+                if (node.path("placeholder").asBoolean(false)) {
+                    sb.append("：").append(node.path("hint").asText(""));
+                } else {
+                    sb.append('\n');
+                    for (JsonNode module : node.path("modules")) {
+                        sb.append("- ").append(module.path("name").asText());
+                        int weight = module.path("weight").asInt(0);
+                        if (weight > 0) {
+                            sb.append("（约").append(weight).append("%）");
+                        }
+                        List<String> chapters = new ArrayList<>();
+                        for (JsonNode chapter : module.path("chapters")) {
+                            chapters.add(chapter.asText());
+                        }
+                        if (!chapters.isEmpty()) {
+                            sb.append("：").append(String.join("、", chapters));
+                        }
+                        sb.append('\n');
+                    }
+                }
+            }
+            return sb.toString().trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean sameSubject(String a, String b) {
+        String x = a == null ? "" : a.replaceAll("\\s+", "");
+        String y = b == null ? "" : b.replaceAll("\\s+", "");
+        return !x.isEmpty() && !y.isEmpty() && (x.contains(y) || y.contains(x));
     }
 
     /** 解析 dimensions JSON：[{"key":"stage","label":"学段","options":["幼儿园","小学"],"multi":false}]；脏数据返回空 */
@@ -272,5 +335,17 @@ public class ExamTypeService {
             return new String(bytes);
         }
         return String.valueOf(value);
+    }
+
+    /** 数值列容错：MySQL 驱动可能返回 Integer/Long/BigDecimal 或字符串；非法值按 0（未声明） */
+    private static int toInt(Object value) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        try {
+            return value == null ? 0 : Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }
