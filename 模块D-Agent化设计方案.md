@@ -150,10 +150,14 @@ GOAL_TYPE 识别"教资"（白名单内）
 | 诊断模块清单 | 与节级目录同源，供诊断自评网格使用 |
 
 > 科目一/科目二做全节级种子；科目三学科种类太多，只给框架。维度池里"普通话/认定地"等只影响时间轴旁注的信息，v2 不采。
+>
+> **第二波落地状态（2026-12-06）**：以上配置已全部落库。`db/seed_exam_teacher.sql` 写入 4 个维度（学段/备考段/已过科目/目标强度，含选项；已过科目选项按学段收敛，幼/小无科目三）、13 个诊断模块（科目一 5 + 科目二 8）、科目一/科目二节级目录与分值权重、科目三 `placeholder` 框架；`db/schema_exam_syllabus.sql` 新增 `syllabus` JSON 与 `dialogue_budget`（15，仅声明，运行时上限仍走全局 `max-msg-count`）。跳过 MATERIAL 时以该大纲渲染默认材料（实测 494 字）。
 
 ### 5.3 面试段边界
 
 选"面试"或"全流程"时：礼貌提示"面试备考规划即将上线，当前支持笔试"，引导回笔试选项。面试计划形态（试讲练习/结构化题库）完全不同，**不做半吊子支持**。
+
+> 已落地：`StageTexts.EXAM_SCOPE_UNSUPPORTED`；`ChatConfirmOps.setExamDimensions` 清空该值、重问当前维度，阶段不推进（`ExamDimensionFlow.scopeSupported` 判定）。
 
 ---
 
@@ -161,7 +165,7 @@ GOAL_TYPE 识别"教资"（白名单内）
 
 ### 6.1 EXAM_PLAN v2（模板入库新版本，is_active 切换可回滚）
 
-占位符在现有 10 个基础上新增：
+占位符在现有 10 个基础上新增（维度值自 `study_plan.exam_dimensions` JSON 单列读取——扁平 Map，键名固定五个、值扁平字符串禁嵌套；确认为计划态快照，从对话 slots 拷贝冻结，不与 plan_chat_session.slots 共用）：
 
 ```
 {stage}       学段（幼/小/中）
@@ -173,12 +177,14 @@ GOAL_TYPE 识别"教资"（白名单内）
 
 生成约束升级（领域约束条款追加）：
 1. 任务粒度到**节级**：标题 = "科目·模块·章节：动作"（示例："科目一·职业理念：材料分析高频考点精讲+真题"）
-2. 每任务标注**任务类型**（输入/做题/背诵/输出）——支撑薄弱模块的任务形态选择（自评"学过忘了"的模块偏做题与背诵，"较熟"的偏输出与真题）
+2. 每任务标注**任务类型**（输入/做题/背诵/输出）——**承载方式（2026-12-06 定稿）**：标题前缀 `【输入】/【做题】/【背诵】/【输出】`，L2 从前缀解析用于 §6.2 任务类型分布校验；**不**新增 `TaskSuggestion.taskType` 字段、**不**加 `plan_task.task_type` 列——保证 `RulePlanGenerator` 红线零改动、旧计划（无前缀）不误报。任务类型支撑薄弱模块的任务形态选择（自评"学过忘了"的模块偏做题与背诵，"较熟"的偏输出与真题）
 3. 已过科目**不生成任务**；保底策略映射：勾选科目任务量上调、未勾科目降为 priority=3
 4. 薄弱模块（自评差的）任务量倾斜且**前置**
 5. 任务总数上限 60、单阶段 ≤20（沿用 P0 修复条款）
 
 > **第一波状态**：`PlanContext` 已新增上述 5 个字段，`from(StudyPlan)` 传空串、`toMap()` 输出空串占位（本波渲染为空，不影响现有生成）；`EXAM_PLAN` v2 模板行已入库 `is_active=0`、未激活，故当前生成行为不变。**激活模板并把槽位值真正喂给 LLM 属第二波**。
+>
+> **第二波状态（2026-12-06）**：`EXAM_PLAN` v2 已激活（`seed_prompt_exam_activate_v2.sql`，v1 保留可回滚）；5 个占位符接真值——`study_plan.exam_dimensions` JSON 单列 → `PlanContext.from()` → `toMap()`；实测 LLM 生成 52 任务（≤60），已过科目任务为 0。RULE 兜底（红线不改）不产出任务类型前缀，故其二至四项约束不生效，属预期。
 
 ### 6.2 L2 校验增项（PlanRuleValidator）
 
@@ -187,6 +193,10 @@ GOAL_TYPE 识别"教资"（白名单内）
 2. **模块覆盖**：每科目至少 1 个模块有任务
 3. **任务类型分布**：不允许全是"输入"类任务（无做题/输出则警告）
 4. 目标强度映射检查：保底科目 priority 不高于未勾科目
+
+> **第二波落地状态（2026-12-06）**：四项均实现于 `PlanRuleValidator.validateExamAdditions`，统一遵循「可解析才校验、否则跳过」——表单通道、旧计划、RULE 兜底计划不被误报。科目覆盖逐科列出缺失；模块覆盖从 `{moduleDiagnosis}`（`模块名:状态`）解析模块名并匹配任务标题；任务类型按标题前缀统计，已标注 ≥3 条且全为「输入」才告警；强度映射约定 `保底:科目A、科目B`，检查保底科目 priority=1、未勾科目不为 1。另据 §6.1 第 5 条补「单阶段 >20 条」告警。全部只记 warning，不阻断生成。
+>
+> 顺带修正：任务总数上限裁剪由「顺序截断」改为「按阶段占比均摊」——原实现会在长周期 RULE 计划上把 4 阶段压成 1 个阶段（60 条任务挤在一段），违反阶段数与单阶段上限。
 
 ### 6.3 计划确认前手动编辑（v2 新增能力，关键流程变更）
 
@@ -267,6 +277,37 @@ LLM 生成意图层计划（阶段+任务，无日期）
 - `plan/dispatch/`、`plan/replan/`、`RulePlanGenerator`、认证/RBAC → 全程零改动（红线 §9.1）
 
 > 验收：`mvn test` 247 用例 0 失败 0 错误（较基线 +13，零回归）。RULE 离线模式现有 9 阶段不回归；无教资配置时新维度/诊断静默跳过；白名单外输入（如「考 CPA」）走 UNSUPPORTED 话术不建计划。
+
+#### 第二波落地状态（2026-12-06，教资纵深，264 用例全绿）
+
+**已落地（纯新增）**
+- `db/schema_exam_syllabus.sql`：`exam_type_config` 加 `syllabus` JSON（科目→模块→章节+权重，`placeholder=true` 表示仅框架）与 `dialogue_budget` INT
+- `db/schema_study_plan_exam_dimensions.sql`：`study_plan` 加 `exam_dimensions` JSON 单列（**加列 vs JSON 的取舍**：维度由配置声明，选单 JSON 列使新增考试维度无需改表，与 §4.2/§8 一致）
+- `db/seed_exam_teacher.sql`：四学段 / 备考段 / 已过科目 / 目标强度声明 + 13 诊断模块 + 科目一 5 模块、科目二 8 模块的节级目录与分值权重 + 科目三框架 + `dialogue_budget=15`（幂等：INSERT IGNORE + UPDATE）
+- `db/seed_prompt_exam_activate_v2.sql`：`EXAM_PLAN` 旧版失活、v2 激活（幂等，附回滚语句）
+- `chat/service/ExamDimensionFlow.java`：按配置顺序逐问的共享流程（`next/write/askText/viewPending/scopeSupported`），被 `ExamProfileHandler` 与 `ChatConfirmOps` 共用，保证两条入口问句一致
+- 新单测：`ExamTeacherScenarioTest`（12 用例）、`PlanRuleValidatorV2Test`（5 用例）
+
+**已落地（接入点修改）**
+- `StudyPlan` 加 `examDimensions`（JacksonTypeHandler）；`PlanContext.from()` 从该列取 5 键真值；`PlanChatGenerateService.createPlan` 写维度、**落库科目剔除已过科目**、`exam_dimensions` 为空时保持 null（等价表单通道）
+- `ExamTypeService`：`ExamTypeConfig` 加 `syllabus`/`dialogueBudget` + `defaultSyllabusText()`（节级大纲渲染）；`ExamTypeConfigMapper` SELECT 补两列
+- `ExamProfileHandler`：维度逐问（配置为空完全走原流程）；`ChatConfirmOps`：`SET_EXAM_DIMENSIONS` 改单维度写入 + 面试拒绝 + 提交后推进；`ChatViews` 增 `mode=DIMENSION`；`StageTexts` 增 `EXAM_SCOPE_UNSUPPORTED`/`MATERIAL_DEFAULT_HINT`/`MATERIAL_DEFAULT_USED`
+- `MaterialHandler`：配置有节级大纲时提示可直接跳过；`ChatConfirmOps.setMaterial(skip)` 写入默认大纲
+- `PlanRuleValidator`：§6.2 四项 + 单阶段 ≤20 告警 + 任务上限裁剪改「按阶段占比均摊」
+- `ExamV2SkeletonTest`：`ExamTypeConfig` 构造补 2 参数
+
+**端到端冒烟（本地库 + 真实应用）**
+- LLM 模式：11 阶段全流程 → `GENERATING` → `DRAFT`；`generator=LLM`、52 任务（≤60）、已过科目 0 任务
+- RULE 模式（命令行强制 `--timeplanner.plan.generator=rule`，环境变量默认值为 llm）：同样全流程 → `DRAFT`；`generator=RULE`、**4 阶段 × 15 任务**
+- 两次均验证：`study_plan.exam_dimensions` 五键真实落库、`subjects` 已剔除已过科目、`reference_material` 为 494 字默认大纲
+
+**本波明确不做**
+- `PlanTreeService` §6.3 确认前手动编辑、前端（方案卡 / 计划树编辑态 / 诊断网格控件）→ 后续波次
+- 面试/全流程备考计划形态（话术拒绝已就位）→ 后续版本
+- `dialogue_budget=15` 仅声明入库，未接运行时上限
+- `plan/dispatch/`、`plan/replan/`、`RulePlanGenerator`、认证/RBAC → 全程零改动（红线 §9.1）
+
+> 验收：`mvn test` 264 用例 0 失败 0 错误（较第一波 247 +17，零回归）。
 
 ---
 
