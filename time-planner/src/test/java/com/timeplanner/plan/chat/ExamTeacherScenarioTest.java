@@ -159,15 +159,15 @@ class ExamTeacherScenarioTest {
     /* ------------------------------ 已过科目剔除 ------------------------------ */
 
     @Test
-    @DisplayName("已过科目从待考科目剔除（名称包含匹配），全部已过时保留原列表避免空计划")
+    @DisplayName("已过科目从待考科目剔除（名称包含匹配），全部已过时返回空列表（由守卫拦截，见 PassedSubjectsGuardTest）")
     void subjectsExcludingPassed() {
         List<String> subjects = List.of("综合素质", "教育知识与能力", "学科知识与教学能力");
 
         assertEquals(List.of("教育知识与能力", "学科知识与教学能力"),
                 ChatSlotCodec.subjectsExcludingPassed(subjects, "科目一 综合素质"));
         assertEquals(subjects, ChatSlotCodec.subjectsExcludingPassed(subjects, ""));
-        assertEquals(subjects, ChatSlotCodec.subjectsExcludingPassed(
-                subjects, "综合素质、教育知识与能力、学科知识与教学能力"));
+        assertTrue(ChatSlotCodec.subjectsExcludingPassed(
+                subjects, "综合素质、教育知识与能力、学科知识与教学能力").isEmpty());
     }
 
     /* ------------------------------ PlanContext 真值 ------------------------------ */

@@ -99,6 +99,15 @@ public class PlanChatGenerateService {
                 return Outcome.reject(StageTexts.DEADLINE_EXPIRED_ON_GENERATE);
             }
 
+            // 已过科目覆盖全部科目：不允许生成空科目计划，回跳 EXAM_PROFILE 重选已过科目。
+            // 正常路径在 ChatConfirmOps.setExamDimensions 提交时已拦截，此处兜底旧会话数据。
+            List<String> subjects = ChatSlotCodec.subjects(slots);
+            if (!subjects.isEmpty() && ChatSlotCodec.subjectsExcludingPassed(
+                    subjects, ChatSlotCodec.passedSubjects(slots)).isEmpty()) {
+                backToPassedSubjects(session, slots);
+                return Outcome.reject(StageTexts.PASSED_COVERS_ALL);
+            }
+
             StudyPlan created = createPlan(session, slots, now);
             if (created == null) {
                 // 并发第二请求撞 uk_chat_session：复用已存在的计划，转入状态判定
@@ -197,7 +206,7 @@ public class PlanChatGenerateService {
         plan.setDeadline(ChatSlotCodec.deadline(slots));
         plan.setWeeklyHours(ChatSlotCodec.weeklyHours(slots));
         plan.setBaseLevel(resolveBaseLevel(slots));
-        // 已过科目不生成任务：落库科目即“待考科目”（剔除已过项，全部已过时保留原值避免空计划）
+        // 已过科目不生成任务：落库科目即“待考科目”（全部已过已在 prepare 拦截，此处不会得到空集）
         plan.setSubjects(ChatSlotCodec.subjectsExcludingPassed(
                 ChatSlotCodec.subjects(slots), ChatSlotCodec.passedSubjects(slots)));
         plan.setReferenceMaterial(ChatSlotCodec.material(slots));
@@ -264,6 +273,32 @@ public class PlanChatGenerateService {
         agent.setRole(PlanChatMessage.ROLE_AGENT);
         agent.setContent(StageTexts.DEADLINE_EXPIRED_ON_GENERATE);
         agent.setStage(ChatStage.DEADLINE.name());
+        messageMapper.insert(agent);
+    }
+
+    /** 已过科目覆盖全部科目：清空该维度并回跳 EXAM_PROFILE，由维度流程重问已过科目 */
+    private void backToPassedSubjects(PlanChatSession session, Map<String, Object> slots) {
+        ChatSlotCodec.putPassedSubjects(slots, "");
+        ChatSlotCodec.clearPending(slots);
+        ChatSlotCodec.setReturnSummary(slots, false);
+        int rows = sessionMapper.casUpdate(
+                session.getId(),
+                session.getVersion(),
+                ChatStage.EXAM_PROFILE.name(),
+                ChatSlotCodec.toJson(slots),
+                session.getPlanId(),
+                PlanChatSession.STATUS_OPEN,
+                session.getDegraded(),
+                session.getDegradeStreak(),
+                session.getMsgCount());
+        if (rows == 0) {
+            throw new ChatApiException(409, "会话已更新，请重新提交");
+        }
+        PlanChatMessage agent = new PlanChatMessage();
+        agent.setSessionId(session.getId());
+        agent.setRole(PlanChatMessage.ROLE_AGENT);
+        agent.setContent(StageTexts.PASSED_COVERS_ALL);
+        agent.setStage(ChatStage.EXAM_PROFILE.name());
         messageMapper.insert(agent);
     }
 

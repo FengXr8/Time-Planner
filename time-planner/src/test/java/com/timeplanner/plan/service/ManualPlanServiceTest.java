@@ -32,8 +32,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -152,14 +154,18 @@ class ManualPlanServiceTest {
     @Test
     @DisplayName("4 打卡后 recalcRange 参数为补记日期，checkin_stat 该日快照 done+1")
     void checkinRecalculatesAndWritesStatSnapshot() {
-        LocalDate today = LocalDate.now();
+        // 固定时钟：真实实现校验"补记时间不得晚于当前时间"，且 recalcRange 以"今天"为重算上界。
+        // 原先硬编码 today 09:00 + 系统时间，09:00 前跑测试必挂、跨午夜也会挂；注入 Clock 后彻底消除。
+        Clock clock = Clock.fixed(LocalDateTime.of(2026, 6, 15, 12, 0)
+                .atZone(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+        LocalDate today = LocalDate.now(clock);
         LocalDateTime at = today.atTime(9, 0);
 
         CheckinStatMapper checkinStatMapper = mock(CheckinStatMapper.class);
         DailyTaskMapper dailyTaskMapper = mock(DailyTaskMapper.class);
-        CheckinStatService realStat = new CheckinStatService(checkinStatMapper, dailyTaskMapper);
+        CheckinStatService realStat = new CheckinStatService(checkinStatMapper, dailyTaskMapper, clock);
         ManualPlanService realStatService = new ManualPlanService(studyPlanMapper, planPhaseMapper,
-                planTaskMapper, treeIncrementalService, projectionMapper, realStat, studyPlanService);
+                planTaskMapper, treeIncrementalService, projectionMapper, realStat, studyPlanService, clock);
 
         when(studyPlanMapper.selectById(PLAN_ID)).thenReturn(manualPlan(StudyPlan.STATUS_CONFIRMED));
         when(planTaskMapper.selectById(TASK_ID)).thenReturn(pendingTask());

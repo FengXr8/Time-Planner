@@ -223,6 +223,8 @@ public final class StageTexts {
     public static final String EXAM_SCOPE_UNSUPPORTED =
             "面试与全流程备考的计划形态不同（试讲练习 / 结构化题库），当前版本先支持笔试。\n"
             + "请选择「笔试」继续；面试段备考规划已列入后续版本。";
+    public static final String PASSED_COVERS_ALL =
+            "已过科目覆盖了本次全部科目，没有需要备考的内容了。请调整已过科目的勾选（未通过的科目不要勾）。";
     public static final String MATERIAL_DEFAULT_HINT =
             "我已按该考试的官方大纲模块预置了节级目录，直接点「跳过这一步」即可使用；也可以粘贴自己的目录替换它。";
     public static final String DIAGNOSIS_ASK = "请对下面每个模块选择掌握程度，薄弱模块会在计划里前置并多排任务。";

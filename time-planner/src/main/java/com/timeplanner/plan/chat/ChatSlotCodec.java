@@ -331,7 +331,8 @@ public final class ChatSlotCodec {
 
     /**
      * 已过科目不生成任务：从科目列表剔除"已过科目"文本中命中的项（包含关系，兼容
-     * "科目一 综合素质" 与 "综合素质" 两种写法）。全部命中时保留原列表，避免空科目计划。
+     * "科目一 综合素质" 与 "综合素质" 两种写法）。全部命中时返回空列表——空科目计划
+     * 不允许生成，由调用方拦截并引导重选（ChatConfirmOps 提交时 / PlanChatGenerateService 落库前）。
      */
     public static List<String> subjectsExcludingPassed(List<String> subjects, String passedText) {
         if (subjects == null || subjects.isEmpty() || passedText == null || passedText.isBlank()) {
@@ -350,7 +351,7 @@ public final class ChatSlotCodec {
         List<String> kept = subjects.stream()
                 .filter(subject -> passed.stream().noneMatch(p -> hits(p, subject)))
                 .toList();
-        return kept.isEmpty() ? subjects : kept;
+        return kept;
     }
 
     private static boolean hits(String passed, String subject) {

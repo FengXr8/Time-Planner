@@ -10,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -51,7 +50,7 @@ class CheckinStatServiceTest {
     @Mock
     private CheckinStatMapper checkinStatMapper;
 
-    @InjectMocks
+    // 显式构造（两参 = 系统默认时钟）：@InjectMocks 会选带 Clock 的大构造器并注入 null
     private CheckinStatService service;
 
     private final Map<LocalDate, List<DailyTask>> tasks = new HashMap<>();
@@ -66,6 +65,7 @@ class CheckinStatServiceTest {
 
     @BeforeEach
     void setUp() {
+        service = new CheckinStatService(checkinStatMapper, dailyTaskMapper);
         // 任务查询：按 wrapper 里的 task_date 返回内存数据
         lenient().when(dailyTaskMapper.selectList(any())).thenAnswer(inv -> {
             QueryWrapper<DailyTask> wrapper = inv.getArgument(0);

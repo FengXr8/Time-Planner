@@ -304,6 +304,16 @@ public class ChatConfirmOps {
             return;
         }
 
+        // 已过科目覆盖全部科目：清掉该值并重问，不推进（空科目计划不允许生成）
+        if (passedCoversAll(config, profile, turn.slots())) {
+            ChatSlotCodec.putPassedSubjects(turn.slots(), "");
+            turn.setExamProfileJson(profiles.write(profile));
+            turn.stage(ChatStage.EXAM_PROFILE);
+            refreshView(turn, config, profile, dimensionFlow.next(config, turn.slots(), profile.getFields()));
+            turn.say(StageTexts.PASSED_COVERS_ALL);
+            return;
+        }
+
         turn.setExamProfileJson(profiles.write(profile));
         turn.stage(ChatStage.EXAM_PROFILE);
         ExamDimensionFlow.Pending next = dimensionFlow.next(config, turn.slots(), profile.getFields());
@@ -319,6 +329,20 @@ public class ChatConfirmOps {
         } else {
             turn.say(StageTexts.examProfileConfirm(String.join(" / ", subjectNames(profile))));
         }
+    }
+
+    /** 已过科目是否覆盖本科目全集（全集与维度选项同源：按学段收敛后的建议清单；无全集配置的考试不拦截） */
+    private boolean passedCoversAll(ExamTypeService.ExamTypeConfig config, ExamProfile profile,
+                                    Map<String, Object> slots) {
+        String passed = ChatSlotCodec.passedSubjects(slots);
+        if (passed == null || passed.isBlank()) {
+            return false;
+        }
+        List<String> all = examTypes.subjectSuggestion(config, profile.getFields());
+        if (all == null || all.isEmpty()) {
+            return false;
+        }
+        return ChatSlotCodec.subjectsExcludingPassed(all, passed).isEmpty();
     }
 
     /** 维度问答后刷新 _examView（含待问维度），保证快照恢复时前端仍能渲染当前问句 */

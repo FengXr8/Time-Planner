@@ -6,11 +6,12 @@
 # 用法：
 #   .\run.ps1            打包并启动
 #   .\run.ps1 -SkipBuild 跳过打包，直接启动已存在的 jar
+#   .\run.ps1 -Generator rule   显式指定生成器（llm|rule），只影响本进程，不写系统环境变量
 #
 # 停止服务：关闭本窗口即可；或在另一个 PowerShell 里执行
 #   Get-NetTCPConnection -LocalPort 8080 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [ValidateSet('llm', 'rule')][string]$Generator)
 
 $ErrorActionPreference = "Stop"
 $projectDir = $PSScriptRoot
@@ -57,6 +58,17 @@ Write-Host "MySQL($dbPort) 已就绪" -ForegroundColor Green
 #      注入方式：系统环境变量，或在本窗口执行 $env:DEEPSEEK_API_KEY="sk-..." 后再运行本脚本
 if (-not $env:DEEPSEEK_API_KEY) {
     Write-Host "[提示] 未检测到 DEEPSEEK_API_KEY，学习计划将使用 RULE 规则模式" -ForegroundColor Yellow
+}
+
+# 3.6) 生成器取值显式化：-Generator 显式指定（进程级）；未指定时打印当前生效来源，防止冒烟误走 LLM/RULE
+#      优先级：-Generator 参数 > 用户/系统环境变量 TIMEPLANNER_PLAN_GENERATOR > application.yml 默认 rule
+if ($Generator) {
+    $env:TIMEPLANNER_PLAN_GENERATOR = $Generator
+    Write-Host "生成器：$Generator（-Generator 参数显式指定）" -ForegroundColor Cyan
+} elseif ($env:TIMEPLANNER_PLAN_GENERATOR) {
+    Write-Host "[注意] 生成器：$env:TIMEPLANNER_PLAN_GENERATOR（来自环境变量 TIMEPLANNER_PLAN_GENERATOR；冒烟前请确认这是预期取值，可用 -Generator 覆盖）" -ForegroundColor Yellow
+} else {
+    Write-Host "生成器：rule（application.yml 默认值，离线闭环）" -ForegroundColor Cyan
 }
 
 # 4) 打包

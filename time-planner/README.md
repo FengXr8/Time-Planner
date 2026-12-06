@@ -21,6 +21,16 @@
 
 > 若提示禁止运行脚本，先执行一次：`Set-ExecutionPolicy -Scope Process Bypass`
 
+### 生成器取值与冒烟注意
+
+- 生成器开关 `timeplanner.plan.generator`：`application.yml` 默认 **rule**（离线闭环）；环境变量 `TIMEPLANNER_PLAN_GENERATOR` 可覆盖为 llm。
+- **冒烟 / 跑批前先确认 generator 取值**，避免本机残留环境变量导致"以为在跑 RULE 实际走了 LLM"（真实踩过）：
+  - `run.ps1` 启动时会打印生效取值与来源；也可用 `.\run.ps1 -Generator rule`（或 `llm`）显式指定，只影响本进程。
+  - 手动确认：`[Environment]::GetEnvironmentVariable('TIMEPLANNER_PLAN_GENERATOR','User')`。
+  - 清除本机用户级残留：`[Environment]::SetEnvironmentVariable('TIMEPLANNER_PLAN_GENERATOR',$null,'User')`，**删后重启 IDE / 终端才生效**。
+- 30 用例 LLM 基线跑批（需 `DEEPSEEK_API_KEY`，与上面环境变量无关，测试内显式 `generator=llm`）：
+  `mvn -B surefire:test -Dtest=LlmBatchRunnerTest -Dllm.batch=true`（v2 基线为 `LlmV2BatchRunnerTest`，同理加 `-Dllm.batch=true`）。
+
 接口验证：
 
 ```powershell

@@ -6,11 +6,13 @@ import com.timeplanner.entity.CheckinStat;
 import com.timeplanner.entity.DailyTask;
 import com.timeplanner.mapper.CheckinStatMapper;
 import com.timeplanner.mapper.DailyTaskMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -31,10 +33,18 @@ public class CheckinStatService {
 
     private final CheckinStatMapper checkinStatMapper;
     private final DailyTaskMapper dailyTaskMapper;
+    private final Clock clock;
 
+    @Autowired
     public CheckinStatService(CheckinStatMapper checkinStatMapper, DailyTaskMapper dailyTaskMapper) {
+        this(checkinStatMapper, dailyTaskMapper, Clock.systemDefaultZone());
+    }
+
+    /** 测试注入固定 Clock：recalcRange / currentStreak 的"今天"不再取真实墙钟 */
+    public CheckinStatService(CheckinStatMapper checkinStatMapper, DailyTaskMapper dailyTaskMapper, Clock clock) {
         this.checkinStatMapper = checkinStatMapper;
         this.dailyTaskMapper = dailyTaskMapper;
+        this.clock = clock;
     }
 
     /**
@@ -43,7 +53,7 @@ public class CheckinStatService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void recalcRange(Long userId, LocalDate fromDate) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         LocalDate cursor = fromDate;
         if (cursor.isAfter(today)) {
             return;
@@ -90,7 +100,7 @@ public class CheckinStatService {
      * 查询未来日期时按今天计算，未来日期不参与连续天数
      */
     public int currentStreak(Long userId, LocalDate date) {
-        LocalDate effective = date.isAfter(LocalDate.now()) ? LocalDate.now() : date;
+        LocalDate effective = date.isAfter(LocalDate.now(clock)) ? LocalDate.now(clock) : date;
         DailyDayStatVO today = computeDayStat(userId, effective);
         int prev = previousStreak(userId, effective);
         return today.getSuccess() ? prev + 1 : prev;

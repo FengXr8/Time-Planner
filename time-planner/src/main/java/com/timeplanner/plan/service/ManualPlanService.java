@@ -14,10 +14,12 @@ import com.timeplanner.plan.mapper.PlanPhaseMapper;
 import com.timeplanner.plan.mapper.PlanTaskMapper;
 import com.timeplanner.plan.mapper.StudyPlanMapper;
 import com.timeplanner.service.CheckinStatService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -43,7 +45,9 @@ public class ManualPlanService {
     private final ManualPlanProjectionMapper projectionMapper;
     private final CheckinStatService checkinStatService;
     private final StudyPlanService studyPlanService;
+    private final Clock clock;
 
+    @Autowired
     public ManualPlanService(StudyPlanMapper studyPlanMapper,
                              PlanPhaseMapper planPhaseMapper,
                              PlanTaskMapper planTaskMapper,
@@ -51,6 +55,19 @@ public class ManualPlanService {
                              ManualPlanProjectionMapper projectionMapper,
                              CheckinStatService checkinStatService,
                              StudyPlanService studyPlanService) {
+        this(studyPlanMapper, planPhaseMapper, planTaskMapper, treeIncrementalService,
+                projectionMapper, checkinStatService, studyPlanService, Clock.systemDefaultZone());
+    }
+
+    /** 测试注入固定 Clock：消除"补记时间不得晚于当前时间"与跨午夜带来的时间敏感 */
+    public ManualPlanService(StudyPlanMapper studyPlanMapper,
+                             PlanPhaseMapper planPhaseMapper,
+                             PlanTaskMapper planTaskMapper,
+                             PlanTreeIncrementalService treeIncrementalService,
+                             ManualPlanProjectionMapper projectionMapper,
+                             CheckinStatService checkinStatService,
+                             StudyPlanService studyPlanService,
+                             Clock clock) {
         this.studyPlanMapper = studyPlanMapper;
         this.planPhaseMapper = planPhaseMapper;
         this.planTaskMapper = planTaskMapper;
@@ -58,6 +75,7 @@ public class ManualPlanService {
         this.projectionMapper = projectionMapper;
         this.checkinStatService = checkinStatService;
         this.studyPlanService = studyPlanService;
+        this.clock = clock;
     }
 
     // ------------------------------------------------------------------ 创建
@@ -176,7 +194,7 @@ public class ManualPlanService {
         LocalDate oldDate = current != null ? current.getTaskDate() : null;
 
         if (PlanTask.STATUS_DONE.equals(req.getStatus())) {
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = LocalDateTime.now(clock);
             LocalDateTime completedAt = req.getCompletedAt() != null ? req.getCompletedAt() : now;
             if (completedAt.isAfter(now)) {
                 throw new BizException(1013, "补记时间不能晚于当前时间");
