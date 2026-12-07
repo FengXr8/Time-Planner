@@ -66,6 +66,12 @@ public class GoalDetailHandler implements StageHandler {
             }
         }
 
+        // "四六级"未指明单场：先追问一次，不写槽位（下一轮按用户回复重新走本阶段）
+        if (examTypes.cetAmbiguous(text + " " + (detail == null ? "" : detail))) {
+            turn.say(StageTexts.CET_AMBIGUOUS_ASK);
+            return;
+        }
+
         ChatSlotCodec.putGoalDetail(turn.slots(), detail);
         if (!ChatSlotCodec.hasSlot(turn.slots(), ChatSlotCodec.TITLE) || turn.editing()) {
             String title = isBlank(titleSuggestion)

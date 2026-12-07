@@ -53,6 +53,12 @@ public final class ChatSlotCodec {
     // ===== 模块 D v2 第三波：SKILL 专属维度槽位（跳过考试配置分支，模板占位符 {practiceFrequency}） =====
     public static final String PRACTICE_FREQUENCY = "practiceFrequency"; // 练习频率：每日/隔日/周末集中
 
+    // ===== 模块 D v2 第四波：配置声明的其它维度（如 CET 的历史成绩），键值全部由 exam_type_config 决定 =====
+    /** 非固定维度槽位的统一容器：{维度key: 选项值}，落库时并入 exam_dimensions */
+    public static final String K_DIMS = "_dims";
+    public static final int DIMS_MAX = 8;
+    public static final int DIM_VALUE_MAX = 200;
+
     public static final int STAGE_MAX = 50;
     public static final int EXAM_SCOPE_MAX = 50;
     public static final int PASSED_SUBJECTS_MAX = 200;
@@ -101,7 +107,7 @@ public final class ChatSlotCodec {
     private static final Set<String> ALLOWED = Set.of(
             GOAL_TYPE, GOAL_TYPE_LABEL, TITLE, GOAL_DETAIL, SUBJECTS, DEADLINE,
             WEEKLY_HOURS, BASE_LEVEL, MATERIAL, K_VERSION, K_PENDING, K_RETURN_SUMMARY,
-            BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW,
+            BASE_LEVEL_SKIPPED, K_GOAL_SUGGEST, K_EXAM_VIEW, K_DIMS,
             STAGE, EXAM_SCOPE, PASSED_SUBJECTS, INTENSITY, MODULE_DIAGNOSIS, PRACTICE_FREQUENCY);
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -200,6 +206,12 @@ public final class ChatSlotCodec {
                 case INTENSITY -> putTrimmed(slots, INTENSITY, v, INTENSITY_MAX);
                 case MODULE_DIAGNOSIS -> putTrimmed(slots, MODULE_DIAGNOSIS, v, MODULE_DIAGNOSIS_MAX);
                 case PRACTICE_FREQUENCY -> putTrimmed(slots, PRACTICE_FREQUENCY, v, PRACTICE_FREQUENCY_MAX);
+                case K_DIMS -> {
+                    Map<String, String> dims = sanitizeDims(v);
+                    if (!dims.isEmpty()) {
+                        slots.put(K_DIMS, dims);
+                    }
+                }
                 case MATERIAL -> putTrimmed(slots, MATERIAL, v, MATERIAL_MAX);
                 case K_RETURN_SUMMARY -> {
                     if (Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v))) {
@@ -320,7 +332,73 @@ public final class ChatSlotCodec {
         putIfPresent(dims, INTENSITY, str(slots, INTENSITY));
         putIfPresent(dims, MODULE_DIAGNOSIS, str(slots, MODULE_DIAGNOSIS));
         putIfPresent(dims, PRACTICE_FREQUENCY, str(slots, PRACTICE_FREQUENCY));
+        // 配置声明的其它维度（如 CET 历史成绩）：固定键优先，避免被同名覆盖
+        extraDims(slots).forEach(dims::putIfAbsent);
         return dims;
+    }
+
+    /**
+     * 配置声明的非固定维度值（键由 exam_type_config.dimensions 决定，代码不登记）。
+     * 例：CET 的 history = "500~549"。
+     */
+    public static String extraDim(Map<String, Object> slots, String key) {
+        return extraDims(slots).get(key);
+    }
+
+    /** 写非固定维度；空白即清除，值超长截断，容器最多 DIMS_MAX 项 */
+    public static void putExtraDim(Map<String, Object> slots, String key, String value) {
+        if (!validDimKey(key)) {
+            return;
+        }
+        Map<String, String> dims = new LinkedHashMap<>(extraDims(slots));
+        if (value == null || value.isBlank()) {
+            dims.remove(key);
+        } else {
+            dims.put(key, cut(value.trim(), DIM_VALUE_MAX));
+        }
+        if (dims.isEmpty()) {
+            slots.remove(K_DIMS);
+        } else {
+            slots.put(K_DIMS, dims);
+        }
+    }
+
+    /** 读出统一容器（只保留合法键与字符串值），无则空表 */
+    public static Map<String, String> extraDims(Map<String, Object> slots) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (!(slots.get(K_DIMS) instanceof Map<?, ?> map)) {
+            return out;
+        }
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            String key = e.getKey() == null ? null : String.valueOf(e.getKey());
+            if (validDimKey(key) && e.getValue() != null && out.size() < DIMS_MAX) {
+                out.put(key, cut(String.valueOf(e.getValue()).trim(), DIM_VALUE_MAX));
+            }
+        }
+        return out;
+    }
+
+    /** 反序列化清洗：脏键/脏值丢弃，不做猜测性保留 */
+    private static Map<String, String> sanitizeDims(Object raw) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (!(raw instanceof Map<?, ?> map)) {
+            return out;
+        }
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            String key = e.getKey() == null ? null : String.valueOf(e.getKey());
+            if (!validDimKey(key) || e.getValue() == null) {
+                continue;
+            }
+            String value = String.valueOf(e.getValue()).trim();
+            if (!value.isEmpty() && out.size() < DIMS_MAX) {
+                out.put(key, cut(value, DIM_VALUE_MAX));
+            }
+        }
+        return out;
+    }
+
+    private static boolean validDimKey(String key) {
+        return key != null && key.matches("[a-zA-Z][a-zA-Z0-9_]{0,31}");
     }
 
     private static void putIfPresent(Map<String, String> dims, String key, String value) {

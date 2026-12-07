@@ -138,6 +138,12 @@ public final class StageTexts {
 
     public static final String MATERIAL_OVER_LIMIT = "教材目录最多 5000 字，请精简后再提交。";
 
+    /* ------------------------------ CET 判型追问 ------------------------------ */
+
+    public static final String CET_AMBIGUOUS_ASK =
+            "四级和六级的备考重点与分数档不同，先确认这一次主要准备哪一场？\n"
+            + "直接回「四级」或「六级」，也可以写「四级，12 月考」。";
+
     /* ------------------------------ SUMMARY ------------------------------ */
 
     public static String summaryPrompt(String missingJoined) {

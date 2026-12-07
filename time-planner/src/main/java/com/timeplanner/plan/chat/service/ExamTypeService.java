@@ -141,6 +141,21 @@ public class ExamTypeService {
     }
 
     /**
+     * "四六级/46级"同时指向两场考试且没有单场明确字样时，判型不确定，需追问一次。
+     * 确定性规则，不调 LLM：剔除"四六级"后再看是否还残留四级/六级/CET4/CET6 关键词。
+     */
+    public boolean cetAmbiguous(String hintText) {
+        String text = hintText == null ? "" : hintText;
+        if (!text.contains("四六级") && !text.contains("46级")) {
+            return false;
+        }
+        String rest = text.replace("四六级", " ").replace("46级", " ").toUpperCase();
+        return !(rest.contains("四级") || rest.contains("六级")
+                || rest.contains("CET4") || rest.contains("CET-4")
+                || rest.contains("CET6") || rest.contains("CET-6"));
+    }
+
+    /**
      * 解析当前考试配置：优先用档案里已确定的 examCode，否则按 goalType + hint 关键词解析。
      * 供 ChatConfirmOps / DiagnosisHandler 复用，避免判型逻辑散落。
      */
@@ -232,15 +247,18 @@ public class ExamTypeService {
             while (it.hasNext()) {
                 var entry = it.next();
                 String subjectName = entry.getKey();
-                if (subjects != null && !subjects.isEmpty()
+                JsonNode node = entry.getValue();
+                // 顶层 "_" 前缀键为考试通用说明（分制/及格线/备考方法论），不按科目过滤，恒定渲染
+                boolean meta = subjectName.startsWith("_");
+                if (!meta && subjects != null && !subjects.isEmpty()
                         && subjects.stream().noneMatch(s -> sameSubject(s, subjectName))) {
                     continue;
                 }
-                JsonNode node = entry.getValue();
                 if (sb.length() > 0) {
                     sb.append('\n');
                 }
-                sb.append(subjectName);
+                String title = node.path("name").asText("");
+                sb.append(title.isBlank() ? subjectName : title);
                 if (node.path("placeholder").asBoolean(false)) {
                     sb.append("：").append(node.path("hint").asText(""));
                 } else {

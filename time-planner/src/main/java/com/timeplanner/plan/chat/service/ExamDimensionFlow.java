@@ -46,8 +46,8 @@ public class ExamDimensionFlow {
     }
 
     /**
-     * 是否已填。未在本类登记的 key（未来配置新增维度）按"已填"处理，
-     * 避免配置写错时把用户卡在一个无法提交的维度上。
+     * 是否已填。未在固定槽位登记的 key 走配置声明的通用维度容器（如 CET 的 history），
+     * 因此新增维度只需在 exam_type_config.dimensions 里声明，代码零改动。
      */
     private boolean isFilled(String key, Map<String, Object> slots, Map<String, String> fields) {
         return switch (key) {
@@ -56,7 +56,7 @@ public class ExamDimensionFlow {
             case ChatSlotCodec.EXAM_SCOPE -> has(ChatSlotCodec.examScope(slots));
             case ChatSlotCodec.PASSED_SUBJECTS -> has(ChatSlotCodec.passedSubjects(slots));
             case ChatSlotCodec.INTENSITY -> has(ChatSlotCodec.intensity(slots));
-            default -> true;
+            default -> has(ChatSlotCodec.extraDim(slots, key));
         };
     }
 
@@ -72,9 +72,7 @@ public class ExamDimensionFlow {
             case ChatSlotCodec.EXAM_SCOPE -> ChatSlotCodec.putExamScope(slots, value);
             case ChatSlotCodec.PASSED_SUBJECTS -> ChatSlotCodec.putPassedSubjects(slots, value);
             case ChatSlotCodec.INTENSITY -> ChatSlotCodec.putIntensity(slots, value);
-            default -> {
-                return false;
-            }
+            default -> ChatSlotCodec.putExtraDim(slots, key, value);
         }
         return true;
     }

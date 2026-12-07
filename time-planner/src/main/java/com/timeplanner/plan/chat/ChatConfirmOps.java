@@ -283,8 +283,14 @@ public class ChatConfirmOps {
         }
 
         boolean wrote = false;
-        for (String key : List.of(ChatSlotCodec.STAGE, ChatSlotCodec.EXAM_SCOPE,
-                ChatSlotCodec.PASSED_SUBJECTS, ChatSlotCodec.INTENSITY)) {
+        // 维度键以配置声明为准（教资 4 项 / CET 2 项）；配置为空时回退固定 4 项，保证旧数据可提交
+        List<String> declared = config.dimensions() == null ? List.of()
+                : config.dimensions().stream().map(ExamTypeService.Dimension::key).toList();
+        List<String> keys = declared.isEmpty()
+                ? List.of(ChatSlotCodec.STAGE, ChatSlotCodec.EXAM_SCOPE,
+                ChatSlotCodec.PASSED_SUBJECTS, ChatSlotCodec.INTENSITY)
+                : declared;
+        for (String key : keys) {
             String value = str(body, key);
             if (value != null) {
                 wrote |= dimensionFlow.write(key, value, turn.slots(), profile.getFields());

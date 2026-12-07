@@ -264,6 +264,15 @@ class LlmV2BatchRunnerTest {
         return new Spec(code, "SKILL", title, entries, days, hours, level, Map.of("practiceFrequency", frequency));
     }
 
+    /** 第四波：四六级（v2 维度：分数档 + 历史成绩），科目固定三模块 */
+    private static Spec cet(String code, String title, String intensity, String history,
+                            int days, String hours, String level) {
+        Map<String, String> dims = new LinkedHashMap<>();
+        dims.put("intensity", intensity);
+        dims.put("history", history);
+        return new Spec(code, "EXAM", title, List.of("听力", "阅读", "写作与翻译"), days, hours, level, dims);
+    }
+
     private static List<Spec> specs() {
         return List.of(
                 exam("E1", "教资幼儿园笔试", KG, 14, "5", "ZERO",
@@ -311,6 +320,12 @@ class LlmV2BatchRunnerTest {
                 skill("S12", "英语口语提升", List.of("英语口语"), 90, "10", "BASIC", "周末集中"),
                 skill("S13", "视频剪辑进阶", List.of("视频剪辑"), 120, "15", "INTERMEDIATE", "周末集中"),
                 skill("S14", "滑板入门", List.of("滑板"), 60, "8", "ZERO", "周末集中"),
-                skill("S15", "水彩画练习", List.of("水彩"), 180, "20", "BASIC", "周末集中"));
+                skill("S15", "水彩画练习", List.of("水彩"), 180, "20", "BASIC", "周末集中"),
+
+                // 第四波追加：四六级 ×4（C1/C2 四级、C3/C4 六级；C4 为 550+ 且 30 天，用于触发 SCORE_TARGET_RISKY）
+                cet("C1", "四级 425 险过", "425 险过", "没考过", 45, "8", "ZERO"),
+                cet("C2", "四级 550+ 冲高分", "550+ 冲高分", "425~499", 90, "12", "BASIC"),
+                cet("C3", "六级 500 稳妥", "500 稳妥", "500~549", 60, "10", "BASIC"),
+                cet("C4", "六级 550+ 冲高分（短期）", "550+ 冲高分", "550+", 30, "6", "INTERMEDIATE"));
     }
 }

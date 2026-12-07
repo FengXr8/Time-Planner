@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 规则校验引擎（三层防线之 L2）：对生成结果做量化校验与自动修正
@@ -264,15 +266,27 @@ public class PlanRuleValidator {
                     + " 条任务全部为「输入」类，缺少做题/背诵/输出，建议在预览页补充");
         }
 
-        // 4. 目标强度映射：保底勾选科目的任务应为 priority=1，未勾科目不应抢核心位
+        // 4. 目标强度映射：保底勾选科目的任务应为 priority=1，且任务量多于其余科目
         List<String> guaranteed = guaranteedSubjects(ctx.intensity());
-        if (!guaranteed.isEmpty()) {
+        // 保底科目已覆盖全部待考科目时（如其余科目均已通过），保底语义退化为"全过"，
+        // priority 与任务量无法再区分主次——跳过该项检查，避免必然误报
+        boolean allGuaranteed = !guaranteed.isEmpty() && ctx.subjects() != null && !ctx.subjects().isEmpty()
+                && ctx.subjects().stream().allMatch(s -> guaranteed.stream()
+                .anyMatch(g -> covers(Set.of(normalizeSubject(s)), g)));
+        if (!guaranteed.isEmpty() && !allGuaranteed) {
             List<String> notCore = new ArrayList<>();
             List<String> nonGuaranteedCore = new ArrayList<>();
+            int guaranteedTasks = 0;
+            int otherTasks = 0;
             for (PhaseSuggestion p : phases) {
                 for (TaskSuggestion t : p.tasks()) {
                     boolean hit = guaranteed.stream().anyMatch(g -> covers(Set.of(normalizeSubject(t.subject())), g));
                     int pri = t.priority() == null ? 2 : t.priority();
+                    if (hit) {
+                        guaranteedTasks++;
+                    } else {
+                        otherTasks++;
+                    }
                     if (hit && pri != 1) {
                         notCore.add(t.title());
                     } else if (!hit && pri == 1) {
@@ -288,6 +302,19 @@ public class PlanRuleValidator {
                 warnings.add("目标强度未落地：未勾选科目有 " + nonGuaranteedCore.size()
                         + " 条任务被标为核心（priority=1），高于保底科目");
             }
+            // 任务量占比（确定性检查）：保底科目单科平均任务量应不少于其余科目
+            if (otherTasks > 0 && guaranteedTasks < otherTasks) {
+                warnings.add("目标强度未落地：保底科目任务 " + guaranteedTasks + " 条，少于其余科目 "
+                        + otherTasks + " 条（保底科目应占多数）");
+            }
+        }
+
+        // 4.1 分数档风险（仅告警不改计划）：如 CET「550+ 冲高分」，目标分 ≥550 且剩余周数 ≤10
+        Integer scoreTarget = scoreTarget(ctx.intensity());
+        long weeksLeft = Math.max(1, ctx.daysLeft() / 7);
+        if (scoreTarget != null && scoreTarget >= 550 && weeksLeft <= 10) {
+            warnings.add("SCORE_TARGET_RISKY：目标 " + scoreTarget + " 分 + 剩余 " + weeksLeft
+                    + " 周，按当前周期冲高分风险偏高（建议延长周期或下调分数档）");
         }
 
         // 5. 单阶段任务上限 20（§6.1 生成约束）：超出提示拆分，不硬改以免破坏阶段语义
@@ -333,8 +360,21 @@ public class PlanRuleValidator {
         return modules;
     }
 
-    /** 目标强度 → 保底勾选科目：约定格式「保底:科目一、科目二」；"全过/分科求稳" 无具体科目时跳过 */
-    private static List<String> guaranteedSubjects(String intensity) {
+    /**
+     * 从目标强度文本里取分数档（如「550+ 冲高分」→ 550）；无「三位数+」形态返回 null。
+     * 与考试无关的通用解析，教资的全过/分科求稳/保底 不会命中。
+     */
+    private static Integer scoreTarget(String intensity) {
+        if (intensity == null || intensity.isBlank()) {
+            return null;
+        }
+        Matcher m = SCORE_TARGET.matcher(intensity);
+        return m.find() ? Integer.valueOf(m.group(1)) : null;
+    }
+
+    private static final Pattern SCORE_TARGET = Pattern.compile("(\\d{3})\\s*\\+");
+
+    /** 目标强度 → 保底勾选科目：约定格式「保底:科目一、科目二」；"全过/分科求稳" 无具体科目时跳过 */    private static List<String> guaranteedSubjects(String intensity) {
         if (intensity == null || intensity.isBlank() || !intensity.contains("保底")) {
             return List.of();
         }
