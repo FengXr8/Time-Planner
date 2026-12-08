@@ -70,7 +70,11 @@ class LlmV2BatchRunnerTest {
 
     @Test
     void batch30V2() throws Exception {
-        List<Spec> specs = specs();
+        // 可选：-Dllm.batch.only=K2 只跑指定用例（模板/配置微调后的定点复跑，避免整批重跑）
+        String only = System.getProperty("llm.batch.only", "");
+        List<Spec> specs = specs().stream()
+                .filter(s -> only.isBlank() || only.equalsIgnoreCase(s.code()))
+                .toList();
         List<CaseResult> results = new ArrayList<>();
         long t0 = System.currentTimeMillis();
 
