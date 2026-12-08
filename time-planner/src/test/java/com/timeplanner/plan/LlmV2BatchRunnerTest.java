@@ -273,6 +273,19 @@ class LlmV2BatchRunnerTest {
         return new Spec(code, "EXAM", title, List.of("听力", "阅读", "写作与翻译"), days, hours, level, dims);
     }
 
+    /** 第五波：考研（五维度：目标强度 / 数学卷种 / 英语卷种 / 专业课类型 / 备考轮次） */
+    private static Spec postgrad(String code, String title, List<String> subjects, String intensity,
+                                 String mathType, String engType, String majorType, String attempt,
+                                 int days, String hours, String level) {
+        Map<String, String> dims = new LinkedHashMap<>();
+        dims.put("intensity", intensity);
+        dims.put("mathType", mathType);
+        dims.put("engType", engType);
+        dims.put("majorType", majorType);
+        dims.put("attempt", attempt);
+        return new Spec(code, "EXAM", title, subjects, days, hours, level, dims);
+    }
+
     private static List<Spec> specs() {
         return List.of(
                 exam("E1", "教资幼儿园笔试", KG, 14, "5", "ZERO",
@@ -326,6 +339,14 @@ class LlmV2BatchRunnerTest {
                 cet("C1", "四级 425 险过", "425 险过", "没考过", 45, "8", "ZERO"),
                 cet("C2", "四级 550+ 冲高分", "550+ 冲高分", "425~499", 90, "12", "BASIC"),
                 cet("C3", "六级 500 稳妥", "500 稳妥", "500~549", 60, "10", "BASIC"),
-                cet("C4", "六级 550+ 冲高分（短期）", "550+ 冲高分", "550+", 30, "6", "INTERMEDIATE"));
+                cet("C4", "六级 550+ 冲高分（短期）", "550+ 冲高分", "550+", 30, "6", "INTERMEDIATE"),
+
+                // 第五波追加：考研 ×3（K1 数学一+英一+统考 408；K2 不考数学+英二+自命题；K3 二战=冲复试线）
+                postgrad("K1", "考研 408（数学一/英一/统考）", List.of("政治", "英语", "数学", "专业课"),
+                        "冲复试线", "数学一", "英语一", "统考", "首战", 120, "20", "BASIC"),
+                postgrad("K2", "考研 自命题（不考数学/英二）", List.of("政治", "英语", "专业课"),
+                        "稳过国家线", "不考数学", "英语二", "自命题", "首战", 90, "15", "ZERO"),
+                postgrad("K3", "考研 二战（数学三/英二/自命题）", List.of("政治", "英语", "数学", "专业课"),
+                        "冲复试线", "数学三", "英语二", "自命题", "二战及以上", 60, "25", "BASIC"));
     }
 }

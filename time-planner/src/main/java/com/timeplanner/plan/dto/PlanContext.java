@@ -8,6 +8,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 计划生成上下文（脱敏：toMap() 与提示词文本不含 userId/planId/username/nickname —— V9 红线）
@@ -35,8 +36,25 @@ public record PlanContext(
         String intensity,
         String moduleDiagnosis,
         // 模块 D v2 第三波：SKILL 专属采集维度（练习频率偏好，{practiceFrequency}）
-        String practiceFrequency
+        String practiceFrequency,
+        // 模块 D v2 第五波：配置声明的通用维度（键=值 串，{extraDimensions}），如考研卷种/专业课类型/备考轮次、CET 历史成绩
+        String extraDimensions
 ) {
+
+    /** 固定维度键：其余键一律视为配置声明的通用维度，序列化进 {extraDimensions} */
+    private static final Set<String> FIXED_DIM_KEYS = Set.of(
+            "stage", "examScope", "passedSubjects", "intensity", "moduleDiagnosis", "practiceFrequency");
+
+    /** 兼容仅含固定维度的构造（第四波及以前调用点） */
+    public PlanContext(String scene, String goalTitle, String goalType, LocalDate deadline, long daysLeft,
+                       BigDecimal weeklyHours, int dailyMinutes, String baseLevel, List<String> subjects,
+                       String referenceMaterial, int budgetMinutes, Long userId, Long planId,
+                       String stage, String examScope, String passedSubjects, String intensity,
+                       String moduleDiagnosis, String practiceFrequency) {
+        this(scene, goalTitle, goalType, deadline, daysLeft, weeklyHours, dailyMinutes, baseLevel, subjects,
+                referenceMaterial, budgetMinutes, userId, planId, stage, examScope, passedSubjects,
+                intensity, moduleDiagnosis, practiceFrequency, "");
+    }
 
     /** 由 study_plan 行构造（提示词渲染只取 toMap() 中的目标四元组与投入参数） */
     public static PlanContext from(StudyPlan p) {
@@ -56,7 +74,18 @@ public record PlanContext(
                 p.getReferenceMaterial() == null ? "" : p.getReferenceMaterial(),
                 budget, p.getUserId(), p.getId(),
                 dim(dims, "stage"), dim(dims, "examScope"), dim(dims, "passedSubjects"),
-                dim(dims, "intensity"), dim(dims, "moduleDiagnosis"), dim(dims, "practiceFrequency"));
+                dim(dims, "intensity"), dim(dims, "moduleDiagnosis"), dim(dims, "practiceFrequency"),
+                extraDims(dims));
+    }
+
+    /** 通用维度序列化：键=值、按键名排序，空值丢弃；无内容返回空串（模板不会出现 null） */
+    private static String extraDims(Map<String, String> dims) {
+        return dims.entrySet().stream()
+                .filter(e -> !FIXED_DIM_KEYS.contains(e.getKey()))
+                .filter(e -> e.getValue() != null && !e.getValue().isBlank())
+                .sorted(Map.Entry.comparingByKey())
+                .map(e -> e.getKey() + "=" + e.getValue().trim())
+                .collect(java.util.stream.Collectors.joining("；"));
     }
 
     /** 维度取值：缺失一律空串（模板占位符渲染不会出现 null） */
@@ -86,6 +115,8 @@ public record PlanContext(
         m.put("moduleDiagnosis", moduleDiagnosis == null ? "" : moduleDiagnosis);
         // v2 SKILL 专属占位符（练习频率偏好）
         m.put("practiceFrequency", practiceFrequency == null ? "" : practiceFrequency);
+        // v2 第五波：配置声明的通用维度（考研卷种/专业课类型/备考轮次，CET 历史成绩等）
+        m.put("extraDimensions", extraDimensions == null ? "" : extraDimensions);
         return m;
     }
 }
